@@ -549,7 +549,7 @@ class Core(private val context: Context, private val places: Places, private val
         learnSaved(track)
         ask(quiet = true) {
             val file = store.named("lyrics", track.uri)
-            val new = io { store.read(file, Lyrics.serializer()) ?: api.lyrics(track).also { store.keep(file, Lyrics.serializer(), it) } }
+            val new = io { store.read(file, Lyrics.serializer())?.takeIf { !it.missing } ?: api.lyrics(track).also { store.keep(file, Lyrics.serializer(), it) } }
             if (now.track?.uri == track.uri) lyrics = new
         }
         if (sheet == Sheet.Queue) loadQueue()
