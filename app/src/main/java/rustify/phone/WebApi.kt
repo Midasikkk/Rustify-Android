@@ -138,12 +138,14 @@ class WebApi(private val http: OkHttpClient, private val at: Places, private var
         return Tops(get("/me/top/artists?time_range=$range&limit=20")["items"].list.map(::card), get("/me/top/tracks?time_range=$range&limit=20")["items"].list.map(::track))
     }
 
-    /** What the home page shows. `known` are lists whose names are known already. */
-    fun shelves(known: List<Card>, old: Shelves): Shelves {
-        val (tracks, heard) = recent(known)
-        val albums = attempt(old.albums) { get("/me/albums?limit=20")["items"].list.map { card(it["album"]!!) } }
-        val tops = attempt(Tops(old.artists, old.top)) { tops(0) }
-        return old.copy(heard = heard, recent = tracks, artists = tops.artists.take(12), albums = albums, top = tops.tracks.take(10)).keepMixes(heard)
+    /** What the home page shows, and whether Spotify has told all of it: what is missing stays as it was. `known` are lists whose names are known already. */
+    fun shelves(known: List<Card>, old: Shelves): Pair<Shelves, Boolean> {
+        var whole = true
+        fun <T> part(old: T, run: () -> T): T = try { run() } catch (e: ApiError) { android.util.Log.i("rustify", "home: ${e.message}"); whole = false; old }
+        val (tracks, heard) = part(old.recent to old.heard) { recent(known) }
+        val albums = part(old.albums) { get("/me/albums?limit=20")["items"].list.map { card(it["album"]!!) } }
+        val tops = part(Tops(old.artists, old.top)) { tops(0) }
+        return old.copy(heard = heard, recent = tracks, artists = tops.artists.take(12), albums = albums, top = tops.tracks.take(10)).keepMixes(heard) to whole
     }
     private fun <T> attempt(old: T, run: () -> T): T = try { run() } catch (_: ApiError) { old }
 

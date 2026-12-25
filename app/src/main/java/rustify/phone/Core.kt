@@ -151,7 +151,7 @@ class Core(private val context: Context, private val places: Places, private val
         if (key != null && loading[key] == true) return null
         if (key != null) loading[key] = true
         return scope.launch {
-            try { run() } catch (e: ApiError) { Log.i("rustify", "$key: ${e.message}"); if (!quiet) say(e.told()) } finally { if (key != null) loading.remove(key) }
+            try { run() } catch (e: ApiError) { Log.i("rustify", "$key: ${e.message}"); asked.remove(key); if (!quiet) say(e.told()) } finally { if (key != null) loading.remove(key) }
         }
     }
 
@@ -230,7 +230,15 @@ class Core(private val context: Context, private val places: Places, private val
         load(pages.last())
     }
     private fun loadCards() { if (old("cards", 60_000)) ask("cards", quiet = cards.isNotEmpty()) { cards = io { api.playlists().also { store.keep("cards", ListSerializer(Card.serializer()), it) } }; learn() } }
-    private fun loadShelves() { if (old("shelves", 300_000)) ask("shelves", quiet = true) { val (known, last) = cards to shelves; shelves = io { api.shelves(known, last).also { store.keep("shelves", Shelves.serializer(), it) } }; freshen() } }
+    private var missed = 0
+    private fun loadShelves() { if (old("shelves", 300_000)) ask("shelves", quiet = true) {
+        val (known, last) = cards to shelves
+        val (new, whole) = io { api.shelves(known, last).also { store.keep("shelves", Shelves.serializer(), it.first) } }
+        shelves = new
+        // what Spotify has not told is asked again soon, later and later
+        if (whole) missed = 0 else scope.launch { delay(5000L shl missed.coerceAtMost(6)); missed++; asked.remove("shelves"); if (visible && pages.last() == Page.Home) loadShelves() }
+        freshen()
+    } }
     /** Once a day other artists are found that sound like the own ones. */
     private suspend fun freshen() {
         val top = shelves.artists.map { it.name }; val today = day(wall())
