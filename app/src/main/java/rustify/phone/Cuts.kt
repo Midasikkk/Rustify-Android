@@ -71,6 +71,26 @@ class Meter(rate: Int) {
     fun letters() = (if (n > 0) out.toString() + ('0' + most / 4) else out.toString())
 }
 
+/** What the phone itself has heard of a song so far: a letter for every tenth of a second, a space where nothing was heard. Only the loudness is kept, never the sound. */
+class Heard(val ms: Long, kept: String = "") {
+    private val loud = CharArray(ceil(ms / 100f).toInt()) { kept.getOrElse(it) { ' ' } }
+    private var last = -9
+    /** `level`: decibels below the loudest that there can be. */
+    fun hear(at: Long, level: Float) {
+        val n = Math.floorDiv(at, 100L).toInt(); if (n !in loud.indices) return
+        val letter = '0' + (((level + 42) * 6.6f).coerceIn(1f, 255f) / 4).toInt()
+        for (i in (if (n - last in 1..5) last + 1 else n)..n) loud[i] = letter
+        last = n
+    }
+    fun kept() = String(loud)
+    /** Measured against its loudest moment: how loud the phone is set says nothing about the song. */
+    fun picture(): Curve? {
+        val most = (loud.maxOrNull() ?: ' ') - '0'; if (most <= 0) return null
+        return Curve(ms, loud = String(CharArray(loud.size) { if (loud[it] <= '0') '0' else '0' + (loud[it] - '0' + LOUDEST - most).coerceIn(0, 63) }))
+    }
+}
+private const val LOUDEST = 54 // the loudest moment of most songs in the pictures of the computer
+
 /** The part of the song that the picture shows, in milliseconds. */
 data class Span(val from: Float, val to: Float) {
     val wide get() = max(to - from, 1f)

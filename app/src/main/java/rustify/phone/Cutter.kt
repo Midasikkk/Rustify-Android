@@ -38,7 +38,7 @@ private val RED = Color(0xffff5c7a)
         view = if (abs(next.from - goal.from) + abs(next.to - goal.to) < goal.wide / 1000) goal else next
     } }
     val time = rememberClock(core.now.playing)
-    val now by rememberUpdatedState(core.now); val marksNow by rememberUpdatedState(marks); val drawn by rememberUpdatedState(curve)
+    val now by rememberUpdatedState(core.now); val marksNow by rememberUpdatedState(marks); val drawn by rememberUpdatedState(curve ?: core.partly)
     fun jump(new: Span) { goal = new; view = new }
     fun choose(from: Long, to: Long) { touched = true; cut = Cut(from.coerceIn(0, length - SHORTEST), to.coerceIn(SHORTEST, length)) }
     fun move(isEnd: Boolean, ms: Long) { end = isEnd; if (isEnd) choose(cut.from, max(ms, cut.from + SHORTEST)) else choose(min(ms, cut.to - SHORTEST), cut.to) }
@@ -127,7 +127,12 @@ private val RED = Color(0xffff5c7a)
             val frame = Size(max(x(view.wide), 8.dp.toPx()), high); val from = Offset(x(view.from).coerceAtMost(size.width - frame.width), top)
             drawRoundRect(text.copy(alpha = 0.16f), from, frame, round); drawRoundRect(text.copy(alpha = 0.5f), from, frame, round, androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
         })
-        if (curve == null) Words(if (core.drawing) tr("Рисую музыку…", "Drawing the music…") else tr("Рисунок музыки появится, когда этот трек хоть раз дослушают в Rustify на компьютере", "The picture appears once this track has been played to the end in Rustify on a computer"), 12, Modifier.padding(bottom = 6.dp), paint.sub, lines = 2)
+        if (curve == null) {
+            val context = androidx.compose.ui.platform.LocalContext.current; val may = core.settings.ring == true && mayListen(context)
+            Words(if (core.drawing) tr("Рисую музыку…", "Drawing the music…") else if (core.away != null) tr("Телефон рисует музыку, когда она играет на нём самом", "The phone draws the music when it plays on the phone itself")
+                else if (may) tr("Рисунок растёт, пока трек играет, и запоминается", "The picture grows while the track plays, and stays") else tr("Телефон может рисовать музыку сам, пока она играет", "The phone can draw the music itself while it plays"), 12, Modifier.padding(bottom = 6.dp), paint.sub, lines = 2)
+            if (!may && !core.drawing && core.away == null) Pill(tr("Включить", "Turn on"), Modifier.padding(bottom = 8.dp)) { if (mayListen(context)) core.listen(true) else core.sheet = Sheet.Listen }
+        }
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
             for ((isEnd, name) in listOf(false to tr("Начало", "Start"), true to tr("Конец", "End"))) {
                 val ms = if (isEnd) cut.to else cut.from

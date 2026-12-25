@@ -41,7 +41,7 @@ class Store(context: Context) {
     fun has(name: String) = File(home, name).exists()
     fun drop(name: String) { File(home, name).delete() }
     /** Only the newest files stay. */
-    fun tidy() { for ((folder, most) in listOf("lists" to 60, "rows" to 60, "lyrics" to 600, "curves" to 600)) File(home, folder).listFiles()?.sortedByDescending { it.lastModified() }?.drop(most)?.forEach { it.delete() } }
+    fun tidy() { for ((folder, most) in listOf("lists" to 60, "rows" to 60, "lyrics" to 600, "curves" to 600, "heard" to 600)) File(home, folder).listFiles()?.sortedByDescending { it.lastModified() }?.drop(most)?.forEach { it.delete() } }
 
     private fun key(): SecretKey {
         val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

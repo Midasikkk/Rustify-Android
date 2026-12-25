@@ -26,4 +26,16 @@ class PulseTest {
         for (n in 0 until 240) f.follow(FloatArray(1024), 1 / 60f)
         assertTrue(f.bass < 0.01f && f.bands.all { it < 0.01f }); assertEquals(4f, f.silent, 0.1f)
     }
+    @Test fun `the phone draws what it has heard`() {
+        val h = Heard(10_000); assertNull(h.picture())
+        for (at in -300L..4900L step 100) h.hear(at, if (at < 2000) -40f else -20f)
+        h.hear(7000, -20f); h.hear(7300, -20f); h.hear(12_000, 0f)
+        val p = h.picture()!!
+        assertEquals(100, p.loud.length); assertTrue(p.level(0f, 1000f) in 0.1f..0.6f)
+        assertEquals("the loudest is as high as on the computer", 54 / 63f, p.level(2000f, 4900f), 0.001f)
+        assertEquals("not heard yet", 0f, p.level(5000f, 7000f)); assertTrue("a short gap is closed", (70..73).all { p.loud[it] > '0' })
+        assertEquals("it goes on from what was kept", p, Heard(10_000, h.kept()).picture())
+        val quiet = Heard(10_000); for (at in 0L..4900L step 100) quiet.hear(at, if (at < 2000) -46f + 6 else -26f + 6)
+        assertEquals("the volume does not matter", p.level(3000f, 4000f), quiet.picture()!!.level(3000f, 4000f))
+    }
 }

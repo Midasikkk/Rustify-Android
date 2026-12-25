@@ -72,26 +72,30 @@ class Follower(private val rate: Int, size: Int) {
     }
 }
 
-/** Listens to what the phone plays, sixty times a second, while the light is looked at. Nothing is kept. */
-class Pulse {
+/** Listens to what the phone plays while the player is open: sixty times a second for the light, if there is one, and ten times for `loud`, which is told the decibels. The sound itself is not kept. */
+class Pulse(private val loud: (Float) -> Unit) {
     @Volatile var follower: Follower? = null; private set
     @Volatile private var thread: Thread? = null
-    fun start() {
+    fun start(light: Boolean) {
         if (thread != null) return
-        thread = Thread({ runCatching { listen() }.onFailure { Log.i("rustify", "the light cannot hear: $it") }; follower = null }, "pulse").apply { isDaemon = true; start() }
+        thread = Thread({ runCatching { listen(light) }.onFailure { Log.i("rustify", "the light cannot hear: $it") }; follower = null }, "pulse").apply { isDaemon = true; start() }
     }
     fun stop() { thread = null }
-    private fun listen() {
+    private fun listen(light: Boolean) {
         val ear = Visualizer(0) // 0: everything that the phone plays
         try {
             ear.captureSize = 1024.coerceIn(Visualizer.getCaptureSizeRange()[0], Visualizer.getCaptureSizeRange()[1])
             val bytes = ByteArray(ear.captureSize); val sound = FloatArray(bytes.size)
             val new = Follower(ear.samplingRate / 1000, bytes.size)
+            ear.measurementMode = Visualizer.MEASUREMENT_MODE_PEAK_RMS
             ear.enabled = true
-            follower = new
-            var before = System.nanoTime()
+            if (light) follower = new
+            val measured = Visualizer.MeasurementPeakRms()
+            var before = System.nanoTime(); var told = before
             while (thread == Thread.currentThread()) {
-                Thread.sleep(16)
+                Thread.sleep(if (light) 16 else 100)
+                if (System.nanoTime() - told > 95_000_000) { told = System.nanoTime(); if (ear.getMeasurementPeakRms(measured) == Visualizer.SUCCESS && measured.mRms > -9600) loud(measured.mRms / 100f) }
+                if (!light) continue
                 if (ear.getWaveForm(bytes) != Visualizer.SUCCESS) continue
                 for (i in bytes.indices) sound[i] = ((bytes[i].toInt() and 0xff) - 128) / 128f
                 val at = System.nanoTime(); new.follow(sound, ((at - before) / 1e9f).coerceAtMost(0.1f)); before = at

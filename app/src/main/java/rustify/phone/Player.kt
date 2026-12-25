@@ -75,6 +75,8 @@ fun large(url: String) = url.replace("ab67616d00001e02", "ab67616d0000b273")
     val track = now.track ?: return
     val time = rememberClock(now.playing && live)
     val view = rememberView(core)
+    val may = core.settings.ring == true && mayListen(LocalContext.current); val hears = may && now.playing && live && core.away == null; val light = core.settings.around != Around.None && !core.lyricsOpen
+    LifecycleStartEffect(hears, light) { if (hears) core.pulse.start(light); onStopOrDispose { core.pulse.stop(); core.keepHeard() } }
     AnimatedVisibility(core.lyricsOpen, enter = fadeIn(tween(400)), exit = fadeOut(tween(350))) { Backdrop(track.coverLarge.ifEmpty { track.cover }, now.playing && live) }
     Column(Modifier.fillMaxSize().systemBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -152,9 +154,7 @@ private const val SHINE = 0.13f
     val around = core.settings.around
     if (around == Around.None) return
     val context = LocalContext.current
-    val pulse = remember { Pulse() }
-    val may = core.settings.ring == true && mayListen(context)
-    LifecycleStartEffect(playing, may) { if (playing && may) pulse.start() else pulse.stop(); onStopOrDispose { pulse.stop() } }
+    val pulse = core.pulse
     // asked for once, when there is something to hear
     LaunchedEffect(playing) { if (playing && live && core.settings.ring == null) { delay(900); if (core.playerOpen && core.sheet == null) { core.listen(false); core.sheet = Sheet.Listen } } }
     val force = animateFloatAsState(if (playing) 1f else 0f, tween(if (playing) 900 else 500), label = "")

@@ -529,6 +529,7 @@ class Core(private val context: Context, private val places: Places, private val
 
     /** Another song. */
     private fun entered() {
+        keepHeard(); ear = null; partly = null
         heardAt = null; queue = null; trialCut = null; curve = null
         val track = now.track
         placed(track)
@@ -1006,6 +1007,7 @@ class Core(private val context: Context, private val places: Places, private val
     /** From here, from the file, or from whoever has heard the song on a computer. */
     fun findCurve() {
         val track = now.track ?: return
+        lookHeard(); partly = ear?.picture()
         if (curve != null || drawing) return
         val name = "curves/" + track.uri.replace(Regex("[^A-Za-z0-9]"), "_").takeLast(100); val file = files.of(track)?.file
         fun found(new: Curve?) { drawing = false; if (new != null && now.track?.uri == track.uri && abs(new.ms - track.ms) < 1500) curve = new }
@@ -1019,6 +1021,41 @@ class Core(private val context: Context, private val places: Places, private val
                 found(new)
             }
         }
+    }
+    /** As much of the picture as this phone has heard itself; it grows while the song plays in the open player. */
+    var partly by mutableStateOf<Curve?>(null); private set
+    private var ear: Heard? = null
+    private var earOf = ""; private var earNew = false; private var earAt = 0L
+    val pulse = Pulse { level -> scope.launch { hear(level) } }
+    private fun hear(level: Float) {
+        val track = now.track?.takeIf { !it.local && it.ms > 0 } ?: return
+        if (!now.playing || away != null || onDisk || expected != null) return
+        val ear = ear ?: return lookHeard()
+        // the sound is measured over the last half of a second and is louder in its moments; with Bluetooth the phone's own volume changes nothing here
+        ear.hear(now.position(clock()) - 300, level - volume()); earNew = true; if (clock() - earAt > 10_000) { earAt = clock(); keepHeard() }
+        if (sheet == Sheet.Cutter && curve == null) partly = ear.picture()
+    }
+    private fun lookHeard() {
+        val track = now.track ?: return
+        if (ear != null || track.local || track.ms <= 0) return
+        val name = store.named("heard", track.uri)
+        scope.launch {
+            val kept = io { store.read(name, String.serializer()) } ?: ""
+            if (ear == null && now.track?.uri == track.uri) { ear = Heard(track.ms, kept).also { partly = it.picture() }; earOf = name; earNew = false }
+        }
+    }
+    fun keepHeard() { val kept = ear?.takeIf { earNew }?.kept() ?: return; earNew = false; val name = earOf; scope.launch { io { store.keep(name, String.serializer(), kept) } } }
+    private var volumeOf = -1 to 0f
+    /** How much quieter the phone makes the music, in decibels: 0 or less. */
+    private fun volume(): Float {
+        val music = android.media.AudioManager.STREAM_MUSIC; val step = audio.getStreamVolume(music)
+        if (android.os.Build.VERSION.SDK_INT < 28) return 0f
+        if (volumeOf.first != step) {
+            val outs = audio.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).map { it.type }
+            val far = android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP in outs
+            volumeOf = step to if (far || step == 0) 0f else audio.getStreamVolumeDb(music, step, android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER).takeIf { it.isFinite() } ?: 0f
+        }
+        return volumeOf.second
     }
     fun tryCut(cut: Cut) { trialCut = cut; if (!now.playing) playPause(); seek((cut.from - 3000).coerceAtLeast(0), (cut.from - 3000).takeIf { it >= 0 }) }
     fun endTrial() { if (trialCut != null) { trialCut = null; followed() } }
