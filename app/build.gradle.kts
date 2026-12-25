@@ -17,8 +17,8 @@ android {
         applicationId = "rustify.phone"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.1.6"
+        versionCode = 13
+        versionName = "0.1.4"
         // Spotify's sign-in library asks for these, although the browser is used here
         manifestPlaceholders += mapOf("redirectSchemeName" to "rustify", "redirectHostName" to "login")
     }
@@ -46,6 +46,7 @@ android {
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    testOptions { unitTests.isReturnDefaultValues = true }
     packaging { resources.excludes += setOf("META-INF/**", "kotlin/**", "**/*.kotlin_builtins", "DebugProbesKt.bin") }
     lint { checkReleaseBuilds = false }
 }

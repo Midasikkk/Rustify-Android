@@ -42,6 +42,8 @@ data class Shelves(
     val albums: List<Card> = emptyList(), val top: List<Track> = emptyList(), val mixes: List<Card> = emptyList(),
     /** Artists that sound like the own ones, found anew every [day]. */
     val fresh: List<Card> = emptyList(), val day: String = "",
+    /** When the albums, artists and favourites were asked for. */
+    val seldom: Long = 0,
 ) {
     /** Keeps the mixes that Spotify has made for the user, so that they are found again when they were not played for long. */
     fun keepMixes(cards: List<Card>): Shelves {

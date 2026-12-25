@@ -173,7 +173,7 @@ class Core(private val context: Context, private val places: Places, private val
                 door = mine
                 mine.use { io { api.signIn(client, it) { url -> scope.launch { open(url) } } } }
                 change(settings.copy(client = client))
-                signedIn = true
+                signedIn = true; asked.clear()
                 context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
                 refresh()
             } catch (e: ApiError) { say(e.told()) } catch (e: java.io.IOException) { if (door?.isClosed != true) say(tr("Вход не закончен, попробуй ещё раз", "The login wasn't finished, try again")) } finally { if (signIn == coroutineContext[Job]) { signing = false; Waiting.stop(context) } }
@@ -184,6 +184,7 @@ class Core(private val context: Context, private val places: Places, private val
         val now = secrets
         scope.launch { io { store.keep(now); store.forget() } }
         albums = null; followed = null; me = Card(); cards = emptyList(); shelves = Shelves(); lists.clear(); artists.clear(); tops = emptyMap(); saved.clear(); found = Found(); discs.clear(); numbers.clear(); this.now = Now()
+        asked.clear(); liked = null; likedAt = 0
         pages.clear(); pages += Page.Home; playerOpen = false
     }
     private fun open(url: String) { if (trial) Log.i("rustify", "open $url"); runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { say(tr("На телефоне нет браузера", "There is no browser on the phone")) } }
@@ -212,7 +213,7 @@ class Core(private val context: Context, private val places: Places, private val
         Page.Home -> loadShelves()
         Page.Library -> loadCards()
         Page.Profile -> loadTops(0)
-        is Page.ListOf -> loadList(page.uri)
+        is Page.ListOf -> if (old(page.uri, 60_000) || page.uri == MINE || page.uri !in lists) loadList(page.uri) else { used.remove(page.uri); used.addLast(page.uri) }
         is Page.Artist -> if (page.uri !in artists) ask(page.uri) { artists[page.uri] = io { api.artist(page.uri) } }
         else -> {}
     } }
@@ -227,11 +228,11 @@ class Core(private val context: Context, private val places: Places, private val
     fun refresh() {
         if (!signedIn) return
         connect(true); remember()
-        ask(quiet = true) { val new = io { api.me().also { store.keep("me", Card.serializer(), it) } }; me = new; friendsNews() }
-        asked.clear(); loadCards(); loadShelves()
+        if (old("me", 6 * 3_600_000L) || me.uri.isEmpty()) ask(quiet = true) { val new = io { api.me().also { store.keep("me", Card.serializer(), it) } }; me = new; friendsNews() } else friendsNews()
+        loadCards(); loadShelves()
         load(pages.last())
     }
-    private fun loadCards() { if (old("cards", 60_000)) ask("cards", quiet = cards.isNotEmpty()) { cards = io { api.playlists().also { store.keep("cards", ListSerializer(Card.serializer()), it) } }; learn() } }
+    private fun loadCards() { if (old("cards", 300_000)) ask("cards", quiet = cards.isNotEmpty()) { cards = io { api.playlists().also { store.keep("cards", ListSerializer(Card.serializer()), it) } }; learn() } }
     private var missed = 0
     private fun loadShelves() { if (old("shelves", 300_000)) ask("shelves", quiet = true) {
         val (known, last) = cards to shelves
@@ -249,8 +250,8 @@ class Core(private val context: Context, private val places: Places, private val
         shelves = shelves.copy(fresh = found, day = today); val new = shelves
         io { store.keep("shelves", Shelves.serializer(), new) }
     }
-    fun loadAlbums() { if (old("albums", 60_000)) ask("albums", quiet = albums != null) { albums = io { api.albums() } } }
-    fun loadFollowed() { if (old("followed", 60_000)) ask("followed", quiet = followed != null) { followed = io { api.followed() } } }
+    fun loadAlbums() { if (old("albums", 600_000)) ask("albums", quiet = albums != null) { albums = io { api.albums() } } }
+    fun loadFollowed() { if (old("followed", 600_000)) ask("followed", quiet = followed != null) { followed = io { api.followed() } } }
     fun loadTops(span: Int) { if (span !in tops) ask("tops") { val new = io { api.tops(span) }; tops = tops + (span to new) } }
 
     /** The numbers of the songs in the playlists, as the Spotify app counts them: with them it starts a song at once. */
@@ -280,6 +281,7 @@ class Core(private val context: Context, private val places: Places, private val
             number(uri)
             val list = io { api.list(uri, kept, me.uri).also { if (it !== kept) store.keep(file, Tracks.serializer(), it) } }
             lists[uri] = files.dress(list)
+            if (uri == LIKED) { liked = list.tracks.mapTo(HashSet()) { it.uri }; likedAt = clock() }
             if (list.tracks !== kept?.tracks) changed(uri)
             number(uri)
             then?.invoke(list)
@@ -290,8 +292,9 @@ class Core(private val context: Context, private val places: Places, private val
         look?.cancel()
         fromLink(words)?.let { return go(if (":artist:" in it) Page.Artist(it) else Page.ListOf(it)) }
         if (words.isBlank()) { found = Found(); searching = false; return }
+        if (words.trim() == found.words) { searching = false; return }
         look = scope.launch {
-            delay(350); searching = true
+            delay(450); searching = true
             try { found = io { api.search(words.trim()) } } catch (e: ApiError) { say(e.told()) } finally { searching = false }
         }
     }
@@ -345,11 +348,15 @@ class Core(private val context: Context, private val places: Places, private val
     /** Without the Spotify app its site is asked; with it, only now and then, because the clocks drift. */
     private fun look() {
         looking?.cancel()
-        looking = scope.launch { while (visible) {
-            if (remote.connected) remote.refresh()
-            glance()
-            delay(if (away != null && now.playing) ((now.track?.ms ?: 0) - now.position(clock()) + 1200).coerceIn(2500, 10_000) else if (remote.connected) 20_000 else 10_000)
-        } }
+        looking = scope.launch {
+            var next = 0L // Spotify counts every question to its site, and answers only so many a day
+            while (visible) {
+                if (remote.connected) remote.refresh()
+                if (remote.connected && away == null && now.playing && audio.isMusicActive) next = 0 // it plays here: there is nothing to ask
+                else if (clock() >= next) { glance(); next = clock() + if (now.playing) ((now.track?.ms ?: 0) - now.position(clock()) + 1200).coerceIn(2500, 30_000) else if (remote.connected) 60_000 else 30_000 }
+                delay(if (next == 0L) 20_000 else (next - clock()).coerceIn(500, 20_000))
+            }
+        }
     }
 
     /** The device on which the music plays, if that is not this phone. */
@@ -384,7 +391,7 @@ class Core(private val context: Context, private val places: Places, private val
         seen = new?.stamp ?: 0
         if (new != null) { val with = shelves.keepMixes(new.mixes); if (with != shelves) { shelves = with; scope.launch { io { store.keep("shelves", Shelves.serializer(), with) } } } }
         if (new != null && new.now.playing && onDisk && now.playing && clock() - diskAt > 4000) { offDisk(); now = now.copy(playing = false) } // something was started there: only one of them plays
-        if (new == null || there == null || away == null) { scope.launch { glance() }; return }
+        if (new == null || there == null || away == null) { if (away != null || new?.now?.playing == true) scope.launch { glance() }; return }
         val same = new.now.track?.uri == now.track?.uri
         heard(new.now, true)
         if (same && now.track?.uri == new.now.track?.uri) { beside(1); beside(-1); if (sheet == Sheet.Queue) loadQueue() }
@@ -400,7 +407,7 @@ class Core(private val context: Context, private val places: Places, private val
             if (!done) { Log.i("rustify", "the computer does not hear"); gone = stamp; ask { otherwise() } }
         }
     }
-    private fun overSpotify(method: String, path: String): suspend () -> Unit = { io { api.steer(method, path) }; for (wait in listOf(700L, 1800L)) { delay(wait); glance() } }
+    private fun overSpotify(method: String, path: String): suspend () -> Unit = { io { api.steer(method, path) }; for (wait in if ("next" in path || "previous" in path) listOf(700L, 1800L) else listOf(900L)) { delay(wait); glance() } }
     /** Another song there: exactly the one that is shown here, however often it is pressed. */
     private fun stepThere(by: Int) {
         val to = discs[place + by]?.takeIf { t -> there?.all?.any { it.uri == t.uri } == true }
@@ -445,6 +452,7 @@ class Core(private val context: Context, private val places: Places, private val
             // by chance: what Spotify has chosen comes next here too
             if (now.shuffle && ours() && new.track != null && row.any { it.uri == new.track.uri }) row = row.filter { it.uri != new.track.uri }.toMutableList().apply { add(indexOfFirst { it.uri == old?.uri } + 1, new.track) }
         }
+        if (!site && now.playing && !new.playing && away == null) scope.launch { delay(800); if (!now.playing) glance() } // perhaps it goes on elsewhere
         val order = now.shuffle to now.repeat; val context = now.context
         // a song from a list is known better than the player tells it
         now = if (same) new.copy(track = now.track!!.copy(ms = new.track!!.ms.takeIf { it > 0 } ?: now.track!!.ms, coverLarge = now.track!!.coverLarge.ifEmpty { new.track.coverLarge })) else new
@@ -538,7 +546,7 @@ class Core(private val context: Context, private val places: Places, private val
         cuts = track?.let { cutsOf[it.uri] } ?: emptyList()
         lyrics = null
         if (track == null) return
-        if (track.uri !in saved && track.uri.startsWith("spotify:track:")) ask(quiet = true) { saved[track.uri] = io { api.isSaved(track.uri) } }
+        learnSaved(track)
         ask(quiet = true) {
             val file = store.named("lyrics", track.uri)
             val new = io { store.read(file, Lyrics.serializer()) ?: api.lyrics(track).also { store.keep(file, Lyrics.serializer(), it) } }
@@ -817,8 +825,24 @@ class Core(private val context: Context, private val places: Places, private val
         say(tr("Добавлено в любимые", "Added to Liked Songs"))
         scope.launch { try { io { api.save(track.uri, true) }; again(LIKED) } catch (e: ApiError) { saved[track.uri] = false; say(e.told()) } }
     }
+    /** The liked songs as they were an hour ago at most; null: they are not known as a whole. */
+    private var liked: Set<String>? = null; private var likedAt = 0L
+    private val learning = HashSet<String>()
+    /** Whether a song is liked. One question an hour for all of them, not one for every song. */
+    private fun learnSaved(track: Track) {
+        if (track.uri in saved || !track.uri.startsWith("spotify:track:") || !learning.add(track.uri)) return
+        ask(quiet = true) { try {
+            if (likedAt == 0L || clock() - likedAt > 3_600_000) {
+                likedAt = clock()
+                liked = io { (lists[LIKED] ?: store.read(store.named("lists", LIKED), Tracks.serializer()))?.let { try { api.liked(it) } catch (_: ApiError) { null } } }
+            }
+            val all = liked
+            val on = if (all != null) track.uri in all else io { api.isSaved(track.uri) }
+            if (track.uri !in saved) saved[track.uri] = on
+        } finally { learning -= track.uri } }
+    }
     /** Spotify answers with the old list for a second after a change. */
-    private suspend fun again(uri: String) { delay(2500); asked.remove(uri); if (uri in lists) loadList(uri) }
+    private suspend fun again(uri: String) { if (uri == LIKED) likedAt = 0; delay(2500); asked.remove(uri); if (uri in lists) loadList(uri) }
     private fun keep(list: Tracks) { numbers.remove(list.uri); lists[list.uri] = list; changed(list.uri); scope.launch { io { store.keep(store.named("lists", list.uri), Tracks.serializer(), list) } } }
     fun mayRemove(uri: String?) = uri == LIKED || uri == MINE || uri != null && ":playlist:" in uri && lists[uri]?.mine == true
 
@@ -1001,7 +1025,7 @@ class Core(private val context: Context, private val places: Places, private val
     }
 
     /** `from` is the list in which the song was touched. */
-    fun menu(track: Track, from: String? = null) { sheet = Sheet.Song(track, from); if (from != null && from != LIKED && ":playlist:" in from && !isShownOtherwise(from) && from !in lists) loadList(from); if (track.uri !in saved && track.uri.startsWith("spotify:track:")) ask(quiet = true) { saved[track.uri] = io { api.isSaved(track.uri) } } }
+    fun menu(track: Track, from: String? = null) { sheet = Sheet.Song(track, from); if (from != null && from != LIKED && ":playlist:" in from && !isShownOtherwise(from) && from !in lists) loadList(from); learnSaved(track) }
     fun loadQueue() { sheet = Sheet.Queue; if (onDisk || there == null && ours() && !queued) { queue = row.filter(::can).let { all -> all.drop(all.indexOfFirst { it.uri == now.track?.uri } + 1) }; return }; there?.let { t -> queue = t.all.drop(t.all.indexOfFirst { it.uri == now.track?.uri } + 1); return }; ask("queue") { queue = io { api.queue() } } }
     fun loadDevices() { sheet = Sheet.Devices; devices = null; ask("devices") { devices = io { api.devices() } } }
     /** A song of the queue: what stands before it is left out. */

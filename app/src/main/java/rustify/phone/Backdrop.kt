@@ -11,12 +11,14 @@ import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.*
 import coil3.SingletonImageLoader
 import coil3.request.*
 import coil3.toBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.*
 
@@ -27,17 +29,29 @@ private const val SOLID = 0.6f // up to this part of its radius a disc covers wh
 private class Disc(val x: Float, val y: Float, val radius: Float, val speed: Float, val light: Float)
 private val DISCS = listOf(Disc(0.5f, 0.5f, 1.05f / SOLID, -5f, 1f), Disc(0.5f, 0.5f, 0.9f, 9f, 0.75f), Disc(0.12f, 0.25f, 0.75f, 14f, 0.6f), Disc(0.9f, 0.8f, 0.8f, -11f, 0.6f))
 
+/** The living background hides the sky: then nobody has to draw it. */
+var skyHidden by mutableStateOf(false)
+/** The discs are drawn so many times smaller and stretched: they are blurred anyway, and four layers over the whole screen are much for a phone. */
+private const val LESS = 4
+
 /** The living background behind the lyrics: four discs of the blurred cover that turn over each other. Without a cover the sky stays. */
-@Composable fun Backdrop(url: String, turns: Boolean) {
+@Composable fun Backdrop(url: String, turns: Boolean, open: () -> Boolean) {
     val context = LocalContext.current.applicationContext
     val pale = paint.text.luminance() < 0.5f // dark words want a light background
     var picture by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(url, pale) { picture = if (url.isEmpty()) null else softOf(context, url, pale) }
     val time = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(turns) { var last = 0L; while (turns) withFrameNanos { if (last == 0L) last = it; if (it - last > 15_000_000) { time.floatValue += (it - last) / 1e9f; last = it } } }
+    LaunchedEffect(turns) { var last = 0L; while (turns) withFrameNanos { if (last == 0L) last = it; if (it - last > 30_000_000) { time.floatValue += (it - last) / 1e9f; last = it } } }
+    var full by remember { mutableStateOf(false) }
+    LaunchedEffect(picture != null) { full = false; if (picture != null) { delay(1000); full = true } }
+    LaunchedEffect(full, open) { snapshotFlow { full && open() }.collect { skyHidden = it } }
+    DisposableEffect(Unit) { onDispose { skyHidden = false } }
     // the new picture comes over the old one, which stays below until it is covered
     AnimatedContent(picture, Modifier.fillMaxSize(), { fadeIn(tween(900)) togetherWith fadeOut(tween(if (targetState == null) 500 else 100, if (targetState == null) 0 else 900)) }, label = "") { soft ->
-        if (soft != null) Spacer(Modifier.fillMaxSize().clipToBounds().graphicsLayer().drawBehind {
+        if (soft != null) Spacer(Modifier.fillMaxSize().layout { thing, room ->
+            val small = thing.measure(Constraints.fixed(room.maxWidth / LESS + 1, room.maxHeight / LESS + 1))
+            layout(room.maxWidth, room.maxHeight) { small.placeWithLayer(0, 0) { scaleX = LESS.toFloat(); scaleY = scaleX; transformOrigin = TransformOrigin(0f, 0f); compositingStrategy = CompositingStrategy.Offscreen } }
+        }.clipToBounds().drawBehind {
             for (d in DISCS) {
                 val radius = d.radius * hypot(size.width, size.height) / 2; val center = Offset(size.width * d.x, size.height * d.y)
                 rotate(time.floatValue * d.speed % 360, center) { drawImage(soft, dstOffset = IntOffset((center.x - radius).toInt(), (center.y - radius).toInt()), dstSize = IntSize((radius * 2).toInt(), (radius * 2).toInt()), alpha = d.light) }

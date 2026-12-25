@@ -41,6 +41,8 @@ class Places(val api: String = "https://api.spotify.com/v1", val accounts: Strin
 fun encode(text: String): String = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
 private val JSON = "application/json".toMediaType()
 
+private const val SELDOM = 3 * 3_600_000L // the favourites of weeks and the saved albums hardly change
+
 /** Spotify's Web API and the open pages around it. `keep` stores the refresh token whenever Spotify gives a new one. All calls block, see [io]. */
 class WebApi(private val http: OkHttpClient, private val at: Places, private var client: String, private var refresh: String, private val clock: () -> Long = System::currentTimeMillis, private val keep: (String) -> Unit) {
     companion object {
@@ -109,6 +111,7 @@ class WebApi(private val http: OkHttpClient, private val at: Places, private var
             val content = body?.toString()?.toRequestBody(JSON) ?: if (method == "GET") null else ByteArray(0).toRequestBody()
             val answer = send(Request.Builder().url(at.api + path).method(method, content).header("Authorization", "Bearer ${token()}").build())
             val wait = answer.retry ?: 1
+            android.util.Log.i("rustify", "$kind ${answer.code}")
             when (answer.code) {
                 in 200..299 -> return parse(answer.text)
                 401 -> { if (renewed) throw ApiError.SignIn(); renewed = true; synchronized(lock) { until = 0 } }
@@ -140,13 +143,24 @@ class WebApi(private val http: OkHttpClient, private val at: Places, private var
 
     /** What the home page shows, and whether Spotify has told all of it: what is missing stays as it was. `known` are lists whose names are known already. */
     fun shelves(known: List<Card>, old: Shelves): Pair<Shelves, Boolean> {
-        var whole = true
-        fun <T> part(old: T, run: () -> T): T = try { run() } catch (e: ApiError) { android.util.Log.i("rustify", "home: ${e.message}"); whole = false; old }
-        val (tracks, heard) = part(old.recent to old.heard) { recent(known) }
-        val albums = part(old.albums) { get("/me/albums?limit=20")["items"].list.map { card(it["album"]!!) } }
-        val artists = part(old.artists) { get("/me/top/artists?time_range=short_term&limit=12")["items"].list.map(::card) }
-        val top = part(old.top) { get("/me/top/tracks?time_range=short_term&limit=10")["items"].list.map(::track) }
-        return old.copy(heard = heard, recent = tracks, artists = artists, albums = albums, top = top).keepMixes(heard) to whole
+        var whole = true; val lately = wall() - old.seldom in 0 until SELDOM
+        // what has come is not asked for again when another part is missing; and a used up limit does not come back in a few seconds
+        fun <T> part(name: String, old: T, empty: Boolean, hold: Long, run: () -> T): T {
+            if (!empty && (lately && hold == SELDOM || parts[name].let { it != null && clock() - it < hold })) return old
+            return try { run().also { parts[name] = clock() } } catch (e: ApiError) { android.util.Log.i("rustify", "home: ${e.message}"); if (e !is ApiError.Quota) whole = false; old }
+        }
+        val (tracks, heard) = part("recent", old.recent to old.heard, old.recent.isEmpty(), 290_000) { recent(known) }
+        val albums = part("albums", old.albums, old.albums.isEmpty(), SELDOM) { get("/me/albums?limit=20")["items"].list.map { card(it["album"]!!) } }
+        val artists = part("artists", old.artists, old.artists.isEmpty(), SELDOM) { get("/me/top/artists?time_range=short_term&limit=12")["items"].list.map(::card) }
+        val top = part("top", old.top, old.top.isEmpty(), SELDOM) { get("/me/top/tracks?time_range=short_term&limit=10")["items"].list.map(::track) }
+        val seldom = if (!lately && listOf("albums", "artists", "top").all { parts.containsKey(it) }) wall() else old.seldom
+        return old.copy(heard = heard, recent = tracks, artists = artists, albums = albums, top = top, seldom = seldom).keepMixes(heard) to whole
+    }
+    private val parts = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** The uris of the liked songs by the newest ones and those that are kept; null if that does not fit together. */
+    fun liked(old: Tracks): Set<String>? {
+        val first = get("/me/tracks?limit=50")
+        return joined(first["items"].list.map(::row), first["total"].num.toInt(), old.tracks)?.mapTo(HashSet()) { it.uri }
     }
     private fun <T> attempt(old: T, run: () -> T): T = try { run() } catch (_: ApiError) { old }
 

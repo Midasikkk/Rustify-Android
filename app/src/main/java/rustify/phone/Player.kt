@@ -39,7 +39,7 @@ fun large(url: String) = url.replace("ab67616d00001e02", "ab67616d0000b273")
     val track = now.track ?: return
     // the line under it moves a few points a second: more would only keep the phone busy
     val time = remember { mutableLongStateOf(clock()) }
-    LaunchedEffect(now.playing) { time.longValue = clock(); while (now.playing) { delay(200); time.longValue = clock() } }
+    LaunchedEffect(now.playing, core.playerOpen) { time.longValue = clock(); while (now.playing && !core.playerOpen) { delay(200); time.longValue = clock() } }
     val lit = paint.button
     Column(modifier.fillMaxWidth().tap(0.98f) { core.playerOpen = true }.background(paint.card.copy(alpha = 0.985f), androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))) {
         Row(Modifier.padding(8.dp, 7.dp, 4.dp, 5.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -70,14 +70,14 @@ fun large(url: String) = url.replace("ab67616d00001e02", "ab67616d0000b273")
 }
 
 /** `live`: it is seen; else it only waits, ready. */
-@Composable fun Player(core: Core, live: Boolean) {
+@Composable fun Player(core: Core, live: Boolean, covers: () -> Boolean) {
     val now = core.now
     val track = now.track ?: return
     val time = rememberClock(now.playing && live)
     val view = rememberView(core)
     val may = core.settings.ring == true && mayListen(LocalContext.current); val hears = may && now.playing && live && core.away == null; val light = core.settings.around != Around.None && !core.lyricsOpen
     LifecycleStartEffect(hears, light) { if (hears) core.pulse.start(light); onStopOrDispose { core.pulse.stop(); core.keepHeard() } }
-    AnimatedVisibility(core.lyricsOpen, enter = fadeIn(tween(400)), exit = fadeOut(tween(350))) { Backdrop(track.coverLarge.ifEmpty { track.cover }, now.playing && live) }
+    AnimatedVisibility(core.lyricsOpen, enter = fadeIn(tween(400)), exit = fadeOut(tween(350))) { Backdrop(track.coverLarge.ifEmpty { track.cover }, now.playing && live, covers) }
     Column(Modifier.fillMaxSize().systemBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Press(Icons.down, tr("Свернуть", "Close")) { core.playerOpen = false }
@@ -158,7 +158,8 @@ private const val SHINE = 0.13f
     // asked for once, when there is something to hear
     LaunchedEffect(playing) { if (playing && live && core.settings.ring == null) { delay(900); if (core.playerOpen && core.sheet == null) { core.listen(false); core.sheet = Sheet.Listen } } }
     val force = animateFloatAsState(if (playing) 1f else 0f, tween(if (playing) 900 else 500), label = "")
-    val time = rememberClock(live && (playing || force.value > 0f))
+    val moves by remember { derivedStateOf { force.value > 0f } }
+    val time = rememberClock(live && (playing || moves))
     val hears by remember { derivedStateOf { time.longValue; pulse.follower.let { it != null && it.silent < 3 } } }
     val heard = animateFloatAsState(if (hears) 1f else 0f, tween(600), label = "")
     val net = remember(around) { Net(if (around == Around.Glow) BRIGHT else floatArrayOf(0f, 0.95f, 0.95f, 0f, 0f)) }
@@ -198,6 +199,9 @@ private const val SHINE = 0.13f
 }
 fun mayListen(context: android.content.Context) = context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
+/** On its own, so that only these figures are built anew every second. */
+@Composable private fun Passed(seconds: () -> Long, modifier: Modifier) = Words(time(seconds() * 1000), 12, modifier, paint.sub)
+
 @Composable private fun Progress(core: Core, time: LongState, modifier: Modifier) {
     val now by rememberUpdatedState(core.now)
     val length = max(now.track?.ms ?: 1, 1)
@@ -228,7 +232,7 @@ fun mayListen(context: android.content.Context) = context.checkSelfPermission(an
                 for (c in cuts) drawRoundRect(Color(0xffff5a76), Offset(size.width * c.from / length, y), Size(size.width * (c.to - c.from) / length, h), CornerRadius(h / 2))
                 drawCircle(light, (4 + 4 * thick.value).dp.toPx(), Offset(size.width * part, size.height / 2))
             })
-        Row { Words(time(shown * 1000), 12, Modifier.weight(1f), paint.sub); Words(time(length), 12, color = paint.sub) }
+        Row { Passed({ shown }, Modifier.weight(1f)); Words(time(length), 12, color = paint.sub) }
     }
 }
 

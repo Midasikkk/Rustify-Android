@@ -147,13 +147,13 @@ private fun stamp(icon: ImageVector, side: Int) = stamps.getOrPut(icon to side) 
 }
 
 /** The starry sky behind everything. */
-@Composable fun SkyView(still: Boolean, starry: Boolean) {
+@Composable fun SkyView(still: Boolean, starry: Boolean, hidden: Boolean) {
     val paint = paint
     val time = remember { mutableLongStateOf(wall()) }
-    LaunchedEffect(still, starry) { var last = 0L; while (!still && starry) withFrameNanos { if (it - last > 15_000_000) { last = it; time.longValue = wall() } } }
+    LaunchedEffect(still, starry, hidden) { var last = 0L; while (!still && starry && !hidden) withFrameNanos { if (it - last > 15_000_000) { last = it; time.longValue = wall() } } }
     class Star(val x: Float, val y: Float, val size: Float, val light: Float, val group: Int)
     // a layer of its own: what moves in the sky does not make the page be drawn again
-    Spacer(Modifier.fillMaxSize().graphicsLayer().drawBehind { drawRect(Brush.verticalGradient(listOf(paint.top, paint.bottom))) }.then(if (!starry) Modifier else Modifier.drawWithCache {
+    Spacer(Modifier.fillMaxSize().shown { !hidden }.graphicsLayer().drawBehind { drawRect(Brush.verticalGradient(listOf(paint.top, paint.bottom))) }.then(if (!starry) Modifier else Modifier.drawWithCache {
         val dp = density
         val (w, h) = size.width / dp to size.height / dp
         val stars = List((w * h / 4000).toInt()) { i -> val r = { j: Int -> chance(9, i.toLong(), j.toLong()).toFloat() }; Star(r(0) * size.width, r(1) * size.height, if (r(2) < 0.5f) 0.6f * dp else dp, 0.5f + r(3) / 2, if (r(4) < 0.2f) (r(5) * 4).toInt() else -1) }

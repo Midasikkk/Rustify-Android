@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
 @Composable private fun MainActivity.Whole(core: Core, power: PowerManager) {
     CompositionLocalProvider(LocalPaint provides paintOf(core.theme)) {
         Box(Modifier.fillMaxSize()) {
-            SkyView(remember { power.isPowerSaveMode }, core.theme.stars)
+            SkyView(remember { power.isPowerSaveMode }, core.theme.stars, skyHidden)
             AnimatedContent(core.signedIn, transitionSpec = { fadeIn(tween(500)) togetherWith fadeOut(tween(300)) }, label = "") { inside -> if (inside) Inside(core) else Welcome(core) }
             SheetOf(core)
             Note(core)
@@ -111,7 +111,7 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(core.playerOpen) { if (core.playerOpen) core.askNext() }
         val live = any || core.playerOpen
         if (built || live) Box(Modifier.fillMaxSize().shown { live }.graphicsLayer { translationY = (1 - open.value) * high * 0.5f; alpha = ((open.value - 0.25f) / 0.75f).coerceIn(0f, 1f) }
-            .draggable(rememberDraggableState { scope.launch { open.snapTo((open.value - it / high * 1.4f).coerceIn(0f, 1f)) } }, Orientation.Vertical, onDragStopped = { speed -> if (open.value < 0.8f || speed > 1800) core.playerOpen = false; else open.animateTo(1f, spring(0.92f, 380f)) })) { Player(core, live) }
+            .draggable(rememberDraggableState { scope.launch { open.snapTo((open.value - it / high * 1.4f).coerceIn(0f, 1f)) } }, Orientation.Vertical, onDragStopped = { speed -> if (open.value < 0.8f || speed > 1800) core.playerOpen = false; else open.animateTo(1f, spring(0.92f, 380f)) })) { Player(core, live) { covered && core.playerOpen && core.lyricsOpen } }
     }
 }
 /** Without it a thing keeps its state, but is neither drawn nor touched. */
