@@ -1,0 +1,7 @@
+/signing/
+/local.properties
+.gradle/
+build/
+/.kotlin/
+/out/
+__pycache__/

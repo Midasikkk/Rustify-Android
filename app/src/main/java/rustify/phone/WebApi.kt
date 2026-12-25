@@ -1,0 +1,350 @@
+package rustify.phone
+
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.net.ServerSocket
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.random.Random
+
+sealed class ApiError(words: String) : Exception(words) {
+    class SignIn : ApiError("sign in")
+    class Offline : ApiError("offline")
+    class Quota(val ms: Long) : ApiError("quota")
+    class Http(val code: Int, val words: String) : ApiError("$code $words")
+
+    fun told(): String = when (this) {
+        is SignIn -> tr("Нужно снова войти в Spotify", "You need to log in to Spotify again")
+        is Offline -> tr("Нет связи со Spotify", "No connection to Spotify")
+        is Quota -> { val m = (ms + 59_999) / 60_000; if (m > 90) tr("Лимит запросов Spotify кончился, снова можно через ${(m + 59) / 60} ч.", "Spotify's request limit is used up, try again in ${(m + 59) / 60} h") else tr("Лимит запросов Spotify кончился, снова можно через $m мин.", "Spotify's request limit is used up, try again in $m min") }
+        is Http -> when (code) {
+            404 -> tr("Spotify этого не отдаёт", "Spotify doesn't share this")
+            in 500..599 -> tr("У Spotify сейчас сбой, попробуй чуть позже", "Spotify is having trouble, try again a little later")
+            else -> tr("Spotify ответил $code: $words", "Spotify answered $code: $words")
+        }
+    }
+}
+
+/** The addresses; the tests and the trial copy have everything at one. */
+class Places(val api: String = "https://api.spotify.com/v1", val accounts: String = "https://accounts.spotify.com", val open: String = "https://open.spotify.com", val deezer: String = "https://api.deezer.com", val lyrics: String = "https://lrclib.net/api", val friends: String = "https://rustify-friends.rustify-friends.workers.dev/", val updates: String = "https://api.github.com/repos/Midasikkk/Rustify-Android/releases/latest") {
+    companion object { fun all(base: String, friends: String? = null) = Places(base, base, base, base, base, friends ?: "$base/friends", "$base/releases/latest") }
+}
+
+fun encode(text: String): String = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+private val JSON = "application/json".toMediaType()
+
+/** Spotify's Web API and the open pages around it. `keep` stores the refresh token whenever Spotify gives a new one. All calls block, see [io]. */
+class WebApi(private val http: OkHttpClient, private val at: Places, private var client: String, private var refresh: String, private val clock: () -> Long = System::currentTimeMillis, private val keep: (String) -> Unit) {
+    companion object {
+        const val REDIRECT = "http://127.0.0.1:8989/login"
+        const val SCOPES = "playlist-read-private playlist-read-collaborative user-read-playback-state user-modify-playback-state user-library-read user-library-modify playlist-modify-public playlist-modify-private user-read-recently-played user-follow-read user-top-read app-remote-control"
+    }
+    private val lock = Any()
+    private var token = ""
+    private var until = 0L
+    private val spent = ConcurrentHashMap<String, Long>()
+
+    val signedIn get() = refresh.isNotEmpty()
+    fun signOut() = synchronized(lock) { refresh = ""; token = ""; until = 0 }
+
+    private fun token(): String = synchronized(lock) {
+        if (until > clock()) return token
+        if (refresh.isEmpty()) throw ApiError.SignIn()
+        accept(exchange(FormBody.Builder().add("grant_type", "refresh_token").add("refresh_token", refresh).add("client_id", client).build()))
+        token
+    }
+    private fun exchange(form: FormBody): JsonElement {
+        val (code, text) = send(Request.Builder().url("${at.accounts}/api/token").post(form).build())
+        return when (code) { 200 -> parse(text); 400, 401 -> throw ApiError.SignIn(); else -> throw ApiError.Http(code, tr("вход", "login")) }
+    }
+    private fun accept(answer: JsonElement) {
+        token = answer["access_token"].str.ifEmpty { throw ApiError.SignIn() }
+        until = clock() + (answer["expires_in"].num.takeIf { it > 0 } ?: 3600).minus(60) * 1000
+        answer["refresh_token"].str.let { if (it.isNotEmpty() && it != refresh) { refresh = it; keep(it) } }
+    }
+
+    private class Answer(val code: Int, val text: String, val retry: Long?) { operator fun component1() = code; operator fun component2() = text }
+    private fun send(request: Request): Answer = try { http.newCall(request).execute().use { Answer(it.code, it.body.string(), it.header("retry-after")?.toLongOrNull()) } } catch (_: IOException) { throw ApiError.Offline() }
+    private fun parse(text: String): JsonElement = runCatching { Json.parseToJsonElement(text) }.getOrDefault(JsonNull)
+
+    /** The sign-in: opens Spotify's page with `open` and waits until the user has agreed there. */
+    fun signIn(newClient: String, door: ServerSocket, open: (String) -> Unit) {
+        fun random() = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(48).also { SecureRandom().nextBytes(it) })
+        val (secret, state) = random() to random()
+        val challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(secret.toByteArray()))
+        open("${at.accounts}/authorize?response_type=code&client_id=${encode(newClient)}&redirect_uri=${encode(REDIRECT)}&code_challenge_method=S256&code_challenge=$challenge&state=$state&scope=${encode(SCOPES)}")
+        var code: String? = null
+        while (code == null) door.accept().use { guest ->
+            runCatching {
+                guest.soTimeout = 3000
+                val path = guest.getInputStream().bufferedReader().readLine().orEmpty().split(' ').getOrElse(1) { "" }
+                val parts = path.substringAfter("/login?", "").split('&').associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('=', ""), "UTF-8") }
+                val good = parts["state"] == state
+                val done = good && !parts["code"].isNullOrEmpty()
+                val words = if (done) tr("Готово", "Done") else tr("Вход не удался", "Login failed")
+                val page = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Rustify</title><body style='font:24px sans-serif;background:#0b1626;color:#fff;display:grid;place-content:center;gap:24px;height:90vh;text-align:center'>$words<a href='rustify://open' style='color:#152238;background:#fff3c4;padding:14px 28px;border-radius:30px;text-decoration:none;font-size:18px'>${tr("Вернуться в Rustify", "Back to Rustify")}</a>${if (done) "<script>location='rustify://open'</script>" else ""}".toByteArray()
+                guest.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${page.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(page); flush() }
+                if (good) code = parts["code"] ?: ""
+            }
+        }
+        if (code.isNullOrEmpty()) throw ApiError.SignIn()
+        val answer = exchange(FormBody.Builder().add("grant_type", "authorization_code").add("code", code!!).add("redirect_uri", REDIRECT).add("client_id", newClient).add("code_verifier", secret).build())
+        synchronized(lock) { client = newClient; spent.clear(); accept(answer) }
+    }
+
+    fun call(method: String, path: String, body: JsonElement? = null): JsonElement {
+        // Spotify wants no more questions of a kind whose limit is used up; the other kinds still work
+        val kind = method + " " + path.substringBefore('?').split('/').joinToString("/") { if (it.length == 22) "*" else it }
+        spent[kind]?.let { if (it > clock()) throw ApiError.Quota(it - clock()) }
+        var renewed = false; var tries = 0
+        while (true) {
+            val content = body?.toString()?.toRequestBody(JSON) ?: if (method == "GET") null else ByteArray(0).toRequestBody()
+            val answer = send(Request.Builder().url(at.api + path).method(method, content).header("Authorization", "Bearer ${token()}").build())
+            val wait = answer.retry ?: 1
+            when (answer.code) {
+                in 200..299 -> return parse(answer.text)
+                401 -> { if (renewed) throw ApiError.SignIn(); renewed = true; synchronized(lock) { until = 0 } }
+                429 -> { if ("QUOTA_EXCEEDED" in answer.text || wait > 30 || tries == 3) { spent[kind] = clock() + wait * 1000; throw ApiError.Quota(wait * 1000) }; tries++; Thread.sleep(wait * 1000) }
+                else -> throw ApiError.Http(answer.code, parse(answer.text)["error"]["message"].str)
+            }
+        }
+    }
+    private fun get(path: String) = call("GET", path)
+
+    /** All rows of a list that comes in pages. */
+    private fun rows(path: String, page: Int): List<JsonElement> {
+        val rows = mutableListOf<JsonElement>()
+        while (true) {
+            val answer = get("$path${if ('?' in path) '&' else '?'}limit=$page&offset=${rows.size}")
+            val items = answer["items"].list
+            rows += items
+            if (items.isEmpty() || rows.size >= answer["total"].num) return rows
+        }
+    }
+
+    /** The account: `uri` is its id, `below` the large picture. */
+    fun me(): Card = get("/me").let { Card(it["id"].str, it["display_name"].str, image(it["images"], 160), image(it["images"], 64)) }
+    fun playlists(): List<Card> = rows("/me/playlists", 50).filter { it["uri"].str.isNotEmpty() }.map(::card)
+    fun tops(span: Int): Tops {
+        val range = listOf("short_term", "medium_term", "long_term")[span]
+        return Tops(get("/me/top/artists?time_range=$range&limit=20")["items"].list.map(::card), get("/me/top/tracks?time_range=$range&limit=20")["items"].list.map(::track))
+    }
+
+    /** What the home page shows. `known` are lists whose names are known already. */
+    fun shelves(known: List<Card>, old: Shelves): Shelves {
+        val (tracks, heard) = recent(known)
+        val albums = attempt(old.albums) { get("/me/albums?limit=20")["items"].list.map { card(it["album"]!!) } }
+        val tops = attempt(Tops(old.artists, old.top)) { tops(0) }
+        return old.copy(heard = heard, recent = tracks, artists = tops.artists.take(12), albums = albums, top = tops.tracks.take(10)).keepMixes(heard)
+    }
+    private fun <T> attempt(old: T, run: () -> T): T = try { run() } catch (_: ApiError) { old }
+
+    private fun recent(known: List<Card>): Pair<List<Track>, List<Card>> {
+        val tracks = mutableListOf<Track>(); val heard = mutableListOf<Card>()
+        for (row in get("/me/player/recently-played?limit=50")["items"].list) {
+            val track = track(row["track"]); val uri = listUri(row["context"]["uri"].str)
+            if (heard.size < 8 && canStart(uri) && heard.none { it.uri == uri }) {
+                val card = known.find { it.uri == uri } ?: when (uri) { LIKED -> Card(LIKED); track.album.uri -> Card(uri, track.album.name, track.by, track.coverLarge); else -> public(uri) }
+                if (card != null) heard += card
+            }
+            if (tracks.size < 30 && tracks.none { it.uri == track.uri }) tracks += track
+        }
+        return tracks to heard
+    }
+
+    /** The name and the cover as everybody can see them: Spotify tells other programs nothing else about the lists it has made itself. */
+    private fun public(uri: String): Card? {
+        val page = "https://open.spotify.com/" + uri.removePrefix("spotify:").replace(':', '/')
+        val about = parse(attempt(null) { open("${at.open}/oembed?url=${encode(page)}") } ?: return null)
+        return about["title"].str.takeIf { it.isNotEmpty() }?.let { Card(uri, it, "", about["thumbnail_url"].str, round = ":artist:" in uri) }
+    }
+    private fun open(url: String): String? = send(Request.Builder().url(url).header("Accept-Language", tr("ru", "en")).header("User-Agent", "Mozilla/5.0").build()).let { if (it.code == 200) it.text else null }
+
+    /** A playlist, an album, a mix or the liked songs. `old` is what is kept on the phone: it is given back while the snapshot is the same. */
+    fun list(uri: String, old: Tracks?, me: String): Tracks = try { whole(uri, old, me) } catch (e: ApiError.Quota) {
+        old?.takeIf { it.tracks.isNotEmpty() } ?: (if (":playlist:" in uri || ":album:" in uri) made(uri, null) else null) ?: throw e
+    }
+    private fun whole(uri: String, old: Tracks?, me: String): Tracks {
+        val id = uri.substringAfterLast(':')
+        if (uri == LIKED) {
+            val first = get("/me/tracks?limit=50")
+            val total = first["total"].num.toInt()
+            val snapshot = "$total ${first["items"][0]["added_at"].str}"
+            if (old != null && old.snapshot == snapshot) return old
+            val top = first["items"].list.map(::row)
+            return Tracks(LIKED, "Любимые треки", "Плейлист", mine = true, snapshot = snapshot, tracks = joined(top, total, old?.tracks ?: emptyList()) ?: rows("/me/tracks", 50).map(::row))
+        }
+        if (":album:" in uri) {
+            val album = get("/albums/$id")
+            var rows = album["tracks"]["items"].list
+            if (rows.size < album["tracks"]["total"].num) rows = rows("/albums/$id/tracks", 50)
+            val name = album["name"].str
+            val tracks = rows.map { track(it).copy(album = Named(name, uri), cover = image(album["images"], 60), coverLarge = image(album["images"], 242)) }
+            return Tracks(uri, name, if (album["album_type"].str == "single") "Сингл" else "Альбом", album["release_date"].str.take(4), image(album["images"], 300), named(album["artists"]).joinToString(", ") { it.name }, tracks = tracks)
+        }
+        if (uri.startsWith(MIX)) return mix(uri, old)
+        return try { playlist(uri, id, old, me) } catch (e: ApiError.Http) { (if (e.code == 403 || e.code == 404) made(uri, old) else null) ?: throw e }
+    }
+    private fun playlist(uri: String, id: String, old: Tracks?, me: String): Tracks {
+        val about = get("/playlists/$id?fields=name,description,collaborative,owner(id,display_name),images,snapshot_id")
+        val snapshot = about["snapshot_id"].str
+        val tracks = old?.takeIf { snapshot.isNotEmpty() && it.snapshot == snapshot }?.tracks ?: rows("/playlists/$id/items", 100).map(::row)
+        return Tracks(uri, about["name"].str, "Плейлист", about["description"].str, image(about["images"], 300), about["owner"]["display_name"].str, about["owner"]["id"].str == me || about["collaborative"].yes, snapshot, tracks)
+    }
+    /** A list that Spotify has made itself, with its first songs as its widget shows them to everybody. */
+    private fun made(uri: String, old: Tracks?): Tracks? {
+        val page = open("${at.open}/embed/${uri.removePrefix("spotify:").replace(':', '/')}") ?: return null
+        val list = widget(page, uri) ?: return null
+        return list.copy(kind = if (":album:" in uri) "Альбом" else "Плейлист", tracks = complete(fill(list.tracks, old?.tracks ?: emptyList())))
+    }
+    /** The widget names neither albums nor covers. */
+    private fun complete(tracks: List<Track>): List<Track> {
+        val full = HashMap<String, Track>()
+        for (part in tracks.filter { it.bare }.chunked(50)) {
+            val more = attempt(null) { get("/tracks?ids=${part.joinToString(",") { it.uri.substringAfterLast(':') }}")["tracks"].list } ?: break
+            part.zip(more).forEach { (old, new) -> if (new["uri"].str.isNotEmpty()) full[old.uri] = track(new).copy(uri = old.uri) }
+        }
+        return tracks.map { full[it.uri] ?: it }
+    }
+
+    private fun similar(name: String): List<String> {
+        fun ask(path: String) = parse(open(at.deezer + path) ?: "")["data"].list
+        val artist = ask("/search/artist?limit=5&q=${encode(name)}").filter { same(it["name"].str, name) }.maxByOrNull { it["nb_fan"].num } ?: return emptyList()
+        return ask("/artist/${artist["id"].str}/related?limit=10").map { it["name"].str }
+    }
+    /** Artists that the user may like: they sound like the ones that are heard most. */
+    fun fresh(top: List<String>): List<Card> = together(unheard(together(top) { similar(it) }, top, 12)) { name -> get("/search?q=${encode(name)}&type=artist&limit=5")["artists"]["items"].list.firstOrNull { same(it["name"].str, name) }?.let(::card) }.filterNotNull()
+
+    /** A mix of this client: songs of an artist and of similar ones, or only of artists that are new to the user. Another one every day. */
+    private fun mix(uri: String, old: Tracks?): Tracks {
+        val today = day(clock())
+        if (old != null && old.snapshot == today) return old
+        val names: List<String>; val name: String; var cover = ""
+        if (uri == NEW) {
+            val known = get("/me/top/artists?time_range=short_term&limit=12")["items"].list.map { it["name"].str }
+            names = unheard(together(known) { similar(it) }, known, 12); name = tr("Открытия дня", "Discoveries of the day")
+        } else {
+            val artist = artistCard("spotify:artist:" + uri.removePrefix(MIX))
+            names = listOf(artist.name) + similar(artist.name).filter { !same(it, artist.name) }; name = tr("Микс: ${artist.name}", "${artist.name} Mix"); cover = artist.cover
+        }
+        val dice = Random((uri + today).hashCode())
+        val tracks = together(names) { n -> get("/search?q=${encode("artist:\"$n\"")}&type=track&limit=10")["tracks"]["items"].list.map(::track).filter { t -> t.playable && t.artists.any { same(it.name, n) } } }
+            .flatMapIndexed { i, songs -> songs.shuffled(dice).take(if (i == 0 && uri != NEW) 8 else 4) }
+        val order = shuffled(tracks, tracks.firstOrNull(), dice)
+        return Tracks(uri, name, "Плейлист", tr("Собран из похожей музыки, завтра будет другой", "Made of similar music, a new one comes tomorrow"), cover.ifEmpty { order.firstOrNull()?.coverLarge ?: "" }, "Rustify", snapshot = today, tracks = order)
+    }
+    /** Does it for all of them, four at a time. */
+    private fun <T, R> together(items: List<T>, run: (T) -> R): List<R> = runBlocking(Dispatchers.IO) { items.chunked(4).flatMap { part -> part.map { async { run(it) } }.awaitAll() } }
+
+    private fun artistCard(uri: String): Card = try { card(get("/artists/${uri.substringAfterLast(':')}")) } catch (e: ApiError.Quota) { public(uri) ?: throw e }
+    fun albums(): List<Card> = rows("/me/albums", 50).map { card(it["album"]!!) }
+    fun followed(): List<Card> {
+        val all = mutableListOf<Card>(); var after = ""
+        while (all.size < 1000) {
+            val page = get("/me/following?type=artist&limit=50$after")["artists"]
+            all += page["items"].list.map(::card)
+            after = page["cursors"]["after"].str.ifEmpty { null }?.let { "&after=$it" } ?: break
+        }
+        return all
+    }
+    fun artist(uri: String): Band {
+        val card = artistCard(uri)
+        val cards = mutableListOf<Card>()
+        while (cards.size < 50) {
+            val page = get("/artists/${uri.substringAfterLast(':')}/albums?include_groups=album,single&limit=10&offset=${cards.size}")
+            val new = page["items"].list.map(::card)
+            cards += new
+            if (new.isEmpty() || cards.size >= page["total"].num) break
+        }
+        // Spotify does not tell their best songs any more; its search puts them first
+        val songs = attempt(emptyList()) { get("/search?q=${encode("artist:\"${card.name}\"")}&type=track&limit=10")["tracks"]["items"].list.map(::track).filter { t -> t.artists.any { it.uri == uri } } }
+        return Band(card, songs.distinctBy { it.name.lowercase() }, cards)
+    }
+    fun search(words: String): Found {
+        val answer = get("/search?q=${encode(words)}&type=track,album,playlist,artist&limit=10")
+        fun cards(kind: String) = answer[kind]["items"].list.filter { it["uri"].str.isNotEmpty() }.map(::card)
+        return Found(words, answer["tracks"]["items"].list.map(::track), cards("artists"), cards("albums"), cards("playlists"))
+    }
+
+    /** Starts the song inside of its list, or the list from its beginning. Without a device it is the one that plays now. */
+    fun play(context: String, uri: String?, device: String = "") { call("PUT", playAt(device), buildJsonObject { put("context_uri", context); if (uri != null) putJsonObject("offset") { put("uri", uri) }; put("position_ms", 0) }) }
+    fun playTracks(uris: List<String>, device: String = "") { call("PUT", playAt(device), buildJsonObject { putJsonArray("uris") { uris.take(100).forEach { add(it) } } }) }
+    private fun playAt(device: String) = "/me/player/play" + if (device.isEmpty()) "" else "?device_id=$device"
+    fun steer(method: String, path: String) { call(method, "/me/player/$path") }
+    fun devices(): List<Device> = get("/me/player/devices")["devices"].list.map(::device)
+    fun moveTo(device: String) { call("PUT", "/me/player", buildJsonObject { putJsonArray("device_ids") { add(device) } }) }
+    fun queue(): List<Track> = get("/me/player/queue")["queue"].list.map(::track).filter { it.name.isNotEmpty() }
+    /** What plays now, and where; nothing at all gives null. */
+    fun player(now: Long): Pair<Now, Device>? {
+        val p = get("/me/player")
+        if (p["item"]["uri"].str.isEmpty()) return null
+        return Now(track(p["item"]), p["is_playing"].yes, p["progress_ms"].num, now, p["shuffle_state"].yes, when (p["repeat_state"].str) { "context" -> Repeat.All; "track" -> Repeat.One; else -> Repeat.Off }, p["context"]["uri"].str) to device(p["device"] ?: JsonNull)
+    }
+    private fun device(d: JsonElement) = Device(d["id"].str, d["name"].str, d["type"].str, d["is_active"].yes)
+
+    /** Takes a song out of a playlist, every copy of it, and answers with the list's new snapshot. */
+    fun remove(list: String, uri: String): String = remove(list, listOf(uri))
+    fun remove(list: String, uris: List<String>): String = uris.chunked(100).map { part -> call("DELETE", items(list), buildJsonObject { putJsonArray("items") { part.forEach { addJsonObject { put("uri", it) } } } })["snapshot_id"].str }.lastOrNull().orEmpty()
+    /** Adds songs to the end, or before the one that is at `place`. */
+    fun add(list: String, uris: List<String>, place: Int? = null) { uris.chunked(100).forEachIndexed { n, part -> call("POST", items(list), buildJsonObject { putJsonArray("uris") { part.forEach { add(it) } }; if (place != null) put("position", place + n * 100) }) } }
+    /** The row `from` goes to the place `to`. */
+    fun move(list: String, from: Int, to: Int) { call("PUT", items(list), buildJsonObject { put("range_start", from); put("range_length", 1); put("insert_before", if (to > from) to + 1 else to) }) }
+    fun create(name: String): Card = card(call("POST", "/me/playlists", buildJsonObject { put("name", name); put("public", false) }))
+    fun edit(list: String, name: String, about: String) { call("PUT", "/playlists/${list.substringAfterLast(':')}", buildJsonObject { put("name", name); if (about.isNotEmpty()) put("description", about) }) }
+    private fun items(list: String) = "/playlists/${list.substringAfterLast(':')}/items"
+    fun isSaved(uri: String) = get("/me/library/contains?uris=${encode(uri)}")[0].yes
+    /** A song goes to the liked ones, an album or a playlist to the library. Without it an own playlist is gone. */
+    fun save(uris: List<String>, on: Boolean) = uris.chunked(40).forEach { save(it.joinToString(","), on) }
+    fun save(uri: String, on: Boolean) { call(if (on) "PUT" else "DELETE", "/me/library?uris=${encode(uri)}") }
+
+    /** The words of a song, from the open collection LRCLIB. */
+    fun lyrics(track: Track): Lyrics {
+        val artist = track.artists.firstOrNull()?.name ?: return Lyrics()
+        fun ask(path: String): JsonElement { val a = send(Request.Builder().url("${at.lyrics}/$path").header("User-Agent", "Rustify").build()); return when (a.code) { 200 -> parse(a.text); 404 -> JsonNull; else -> throw ApiError.Offline() } }
+        val seconds = track.ms / 1000.0
+        val first = ask("get?artist_name=${encode(artist)}&track_name=${encode(track.name)}&album_name=${encode(track.album.name)}&duration=${Math.round(seconds)}")
+        val more = if (first["hasWordSync"].yes) emptyList() else ask("search?artist_name=${encode(artist)}&track_name=${encode(track.name)}").list
+        return choose(listOf(first) + more, seconds)
+    }
+}
+
+suspend fun <T> io(run: () -> T): T = withContext(Dispatchers.IO) { runInterruptible { run() } }
+
+private fun named(list: JsonElement?) = list.list.map { Named(it["name"].str, it["uri"].str) }.filter { it.name.isNotEmpty() }
+/** The smallest picture that is at least `size` pixels wide, else the first one. */
+internal fun image(images: JsonElement?, size: Int): String = (images.list.filter { it["width"].num >= size }.minByOrNull { it["width"].num } ?: images[0])["url"].str
+
+internal fun track(t: JsonElement?): Track {
+    val images = t["album"]["images"]
+    return Track(t["uri"].str, t["name"].str, named(t["artists"]), Named(t["album"]["name"].str, t["album"]["uri"].str), image(images, 60), image(images, 242), t["duration_ms"].num, t["explicit"].yes, t["is_local"].yes,
+        t["uri"].str.isNotEmpty() && t["is_playable"].str != "false", released = t["album"]["release_date"].str)
+}
+/** A row of a playlist. A song that Spotify has lost stays as a row. */
+private fun row(r: JsonElement): Track {
+    val item = if (r["item"] is JsonObject) r["item"] else r["track"]
+    val t = track(item)
+    return t.copy(name = t.name.ifEmpty { tr("Недоступный трек", "Unavailable track") }, addedBy = r["added_by"]["id"].str, addedAt = r["added_at"].str, local = t.local || r["is_local"].yes)
+}
+/** The owner of a playlist that others may change too. */
+const val EVERYBODY = "*"
+private fun card(c: JsonElement): Card {
+    val kind = c["type"].str
+    val below = when (kind) { "playlist" -> c["owner"]["display_name"].str; "album" -> named(c["artists"]).joinToString(", ") { it.name }; else -> "" }
+    return Card(c["uri"].str, c["name"].str, below, image(c["images"], 200), c["release_date"].str.take(4), kind == "artist", if (c["collaborative"].yes) EVERYBODY else c["owner"]["id"].str)
+}
+/** The liked songs, when only the newest ones of them had to be asked for: new ones come to the top, the ones below are known. */
+internal fun joined(top: List<Track>, total: Int, old: List<Track>): List<Track>? {
+    if (top.size == total) return top
+    val new = total - old.size
+    if (new !in 0 until top.size) return null
+    val same = top.size - new
+    return if (top.drop(new).map { it.uri } == old.take(same).map { it.uri }) top + old.drop(same) else null
+}

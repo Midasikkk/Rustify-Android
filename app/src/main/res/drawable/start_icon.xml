@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the icon of the program as a circle, for the window that Android shows while it starts -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="240dp" android:height="240dp" android:viewportWidth="432" android:viewportHeight="432">
+    <path android:pathData="M72,216a144,144 0 1,0 288,0a144,144 0 1,0 -288,0Z">
+        <aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="216" android:startY="100" android:endX="216" android:endY="360" android:startColor="#03060A" android:endColor="#14304B" /></aapt:attr>
+    </path>
+    <path android:pathData="M148,245.2Q189.1,144.9 312.2,119.8" android:strokeColor="#FFF3C4" android:strokeWidth="18" android:strokeLineCap="round" />
+    <path android:pathData="M148,207.2Q152.56,240.64 186,245.2Q152.56,249.76 148,283.2Q143.44,249.76 110,245.2Q143.44,240.64 148,207.2Z" android:fillColor="#FFF3C4" />
+    <path android:pathData="M204.5,281.5Q235.2,205.5 327.4,186.5" android:strokeColor="#FFF3C4" android:strokeWidth="15" android:strokeLineCap="round" />
+    <path android:pathData="M204.5,250.5Q208.22,277.78 235.5,281.5Q208.22,285.22 204.5,312.5Q200.78,285.22 173.5,281.5Q200.78,277.78 204.5,250.5Z" android:fillColor="#FFF3C4" />
+    <path android:pathData="M258.2,309.7Q275.4,259.2 327.2,246.6" android:strokeColor="#FFF3C4" android:strokeWidth="12" android:strokeLineCap="round" />
+    <path android:pathData="M258.2,284.7Q261.2,306.7 283.2,309.7Q261.2,312.7 258.2,334.7Q255.2,312.7 233.2,309.7Q255.2,306.7 258.2,284.7Z" android:fillColor="#FFF3C4" />
+</vector>

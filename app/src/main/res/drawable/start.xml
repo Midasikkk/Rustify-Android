@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the same window on Android before 12, which has none of its own -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/start" />
+    <item android:drawable="@drawable/start_icon" android:width="240dp" android:height="240dp" android:gravity="center" />
+</layer-list>

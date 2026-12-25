@@ -1,0 +1,5 @@
+-dontwarn com.spotify.**
+-dontwarn com.fasterxml.jackson.**
+-keep class com.spotify.protocol.** { *; }
+-keep class com.spotify.android.appremote.** { *; }
+-keepattributes Signature,*Annotation*

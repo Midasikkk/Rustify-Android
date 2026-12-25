@@ -1,0 +1,10 @@
+HSPLrustify/phone/**->**(**)**
+Lrustify/phone/**;
+HSPLandroidx/**->**(**)**
+HSPLcoil3/**->**(**)**
+HSPLokhttp3/**->**(**)**
+HSPLokio/**->**(**)**
+HSPLkotlin/**->**(**)**
+HSPLkotlinx/**->**(**)**
+HSPLcom/spotify/**->**(**)**
+HSPLcom/google/gson/**->**(**)**

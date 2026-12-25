@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="start">#0A1522</color>
+    <style name="Night" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/start</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowSplashScreenBackground">@color/start</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/start_icon</item>
+        <item name="android:windowSplashScreenBehavior">icon_preferred</item>
+    </style>
+    <!-- the starting window in the colour of the other themes, chosen by startOf() -->
+    <style name="Night.Candy"><item name="android:windowSplashScreenBackground">#A786C9</item></style>
+    <style name="Night.Forest"><item name="android:windowSplashScreenBackground">#0A2215</item></style>
+    <style name="Night.Galaxy"><item name="android:windowSplashScreenBackground">#581D9C</item></style>
+    <style name="Night.Orange"><item name="android:windowSplashScreenBackground">#73481C</item></style>
+    <style name="Night.Sky"><item name="android:windowSplashScreenBackground">#408BCE</item></style>
+    <style name="Night.Sunrise"><item name="android:windowSplashScreenBackground">#FB7541</item></style>
+</resources>

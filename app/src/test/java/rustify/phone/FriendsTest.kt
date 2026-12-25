@@ -1,0 +1,29 @@
+package rustify.phone
+
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class FriendsTest {
+    private val song = Track("spotify:track:1a", "Song", listOf(Named("A", "spotify:artist:b")), Named("Al", "spotify:album:c"), "https://i.scdn.co/image/1", ms = 200_000)
+    @Test fun `only news are told`() {
+        val now = Now(song, true, 1000, 50_000)
+        assertNull("what lies there since the start", Told.news(now.copy(playing = false), 50_000, 9_000_000, null))
+        val told = Told.news(now, 50_000, 9_000_000, null)!!
+        assertNull("it only goes on", Told.news(now, 60_000, 9_010_000, told))
+        assertNotNull("another place", Told.news(now.copy(ms = 30_000), 50_000, 9_000_000, told))
+        assertNotNull("a pause", Told.news(now.copy(playing = false), 60_000, 9_010_000, told))
+        assertNull(Told.news(Now(), 0, 0, told))
+    }
+    @Test fun `what others write does no harm`() {
+        val bad = Track("spotify:track:1/../me", "Trap", album = Named("X", "http://trap"), cover = "https://i.scdn.co.trap.net/1")
+        fun f(id: String, t: String, ago: Long, playing: Boolean) = buildJsonObject { put("id", id); put("name", id); put("cover", "https://trap.net/.scdn.co/"); put("track", t); put("playing", playing); put("ago", ago); put("ms", 0) }
+        val c = circle(buildJsonObject { put("code", "K7M29QXP4T"); putJsonArray("friends") { add(f("z", "nonsense", 5, true)); add(f("b", json.encodeToString(Track.serializer(), bad), 5, true)); add(f("a", json.encodeToString(Track.serializer(), song), 9000, true)); add(7) } }, 100_000)
+        assertEquals("K7M29-QXP4T", code(c.code))
+        assertEquals(listOf("", "", ""), c.all[1].track!!.run { listOf(uri, album.uri, cover) }); assertFalse(c.all[1].track!!.playable); assertNull(c.all[0].track); assertEquals("", c.all[0].cover)
+        assertEquals(song, c.all[2].track); assertTrue(c.all[2].plays(100_000)); assertFalse(c.all[2].plays(400_000))
+        assertEquals("a", c.mates(100_000).first().id)
+        val sent = Json.parseToJsonElement(songFor(Now(song, true, 1000, 0), 500)["track"].str).jsonObject.keys
+        assertEquals("the computer reads it", setOf("uri", "name", "artists", "album", "cover", "cover_large", "ms", "explicit", "local", "playable", "added_by", "added_at", "released"), sent)
+    }
+}
