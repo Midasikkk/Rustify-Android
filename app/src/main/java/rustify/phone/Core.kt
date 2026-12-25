@@ -305,7 +305,7 @@ class Core(private val context: Context, private val places: Places, private val
         val uri = listUri(now.context)
         val mine = now.track?.takeIf(files::has)
         if (mine != null) { onDisk = true; row = listOf(mine) }
-        if (mine != null && uri in listOf(MINE, LIKED) || mine != null && uri.startsWith("spotify:playlist:")) return loadList(uri) { if (onDisk && row.size == 1) { row = view(it, settings.orders[uri] ?: ownOrder(uri), ""); if (now.shuffle) mixRow(); beside(1); beside(-1) } }
+        if (mine != null && uri in listOf(MINE, LIKED) || mine != null && uri.startsWith("spotify:playlist:")) return loadList(uri) { if (onDisk && row.size == 1) { row = view(it, settings.orders[uri] ?: ownOrder(uri), "").distinctBy { t -> t.uri }; if (now.shuffle) mixRow(); beside(1); beside(-1) } }
         if (uri == LIKED || uri.startsWith("spotify:playlist:") && !isShownOtherwise(uri) || uri.startsWith("spotify:album:")) loadList(uri) { if (listUri(now.context) == uri) { beside(1); beside(-1) } }
     }
 
@@ -364,7 +364,7 @@ class Core(private val context: Context, private val places: Places, private val
 
     /** What Rustify on the computer has told, as long as it surely still holds. Then its order counts, not the one of Spotify. */
     private val there: There? get() = circle.there?.takeIf { t ->
-        t.stamp != gone && !onDisk && clock() - t.now.at < (if (t.now.playing) (t.now.track!!.ms - t.now.ms).coerceAtLeast(0) + 10_000 else 600_000) && !(away == null && now.playing && audio.isMusicActive)
+        t.stamp != gone && !(onDisk && (now.playing || !t.now.playing)) && clock() - t.now.at < (if (t.now.playing) (t.now.track!!.ms - t.now.ms).coerceAtLeast(0) + 10_000 else 600_000) && !(away == null && now.playing && audio.isMusicActive)
     }
     private var gone = 0L
     private var seen = 0L
@@ -372,6 +372,7 @@ class Core(private val context: Context, private val places: Places, private val
         val new = circle.there
         if (new?.stamp == seen || new == null && seen == 0L) return
         seen = new?.stamp ?: 0
+        if (new != null && new.now.playing && onDisk && now.playing && clock() - diskAt > 4000) { offDisk(); now = now.copy(playing = false) } // something was started there: only one of them plays
         if (new == null || there == null || away == null) { scope.launch { glance() }; return }
         val same = new.now.track?.uri == now.track?.uri
         heard(new.now, true)
@@ -391,9 +392,9 @@ class Core(private val context: Context, private val places: Places, private val
     private fun overSpotify(method: String, path: String): suspend () -> Unit = { io { api.steer(method, path) }; for (wait in listOf(700L, 1800L)) { delay(wait); glance() } }
     /** Another song there: exactly the one that is shown here, however often it is pressed. */
     private fun stepThere(by: Int) {
-        val to = discs[place + by]?.uri?.takeIf { uri -> there?.all?.any { it.uri == uri } == true }
+        val to = discs[place + by]?.takeIf { t -> there?.all?.any { it.uri == t.uri } == true }
         step(by)
-        order(overSpotify("POST", if (by > 0) "next" else "previous")) { if (to != null) put("to", to) else put("skip", by) }
+        order(overSpotify("POST", if (by > 0) "next" else "previous")) { if (to != null) put("to", files.calledThere(to)) else put("skip", by) }
     }
 
     /** The song that was asked for, until it is heard. */
@@ -407,19 +408,32 @@ class Core(private val context: Context, private val places: Places, private val
     /** What Spotify tells. */
     private fun heard(new: Now) = heard(new, false)
     /** `site`: Spotify's site has told it, which knows of all devices. */
-    private fun heard(new: Now, site: Boolean) {
+    private fun heard(told: Now, site: Boolean) {
+        val new = told.copy(track = told.track?.let(files::dress)) // Spotify knows only the bare name of a file
         if (away != null && !site) {
             if (new.playing && audio.isMusicActive) { away = null; gone = circle.there?.stamp ?: 0 } // it was started on this phone
             else if (!new.playing && new.track?.uri != now.track?.uri) return // what lies in the app here since its last song
         }
         // while an own file plays Spotify is silent; when it is heard again somebody has started it there
-        if (onDisk) { if (!new.playing || now.playing || clock() - diskAt < 2500) return; offDisk() }
+        if (onDisk) {
+            if (new.playing && !site && clock() - diskAt < 2500) remote.pause() // it has gone on to its next song meanwhile
+            if (!new.playing || now.playing || clock() - diskAt < 2500) return
+            offDisk()
+        }
         if (new.playing) sounds.complete(true) else if (waking?.isActive == true || new.track == null && now.track != null && !now.playing) return
         val wanted = expected
         // until the wanted song plays, what is heard still belongs to the one before
         if (wanted != null && clock() - expectedAt < 6000 && new.track?.uri != wanted && (passed.isEmpty() || new.track?.uri in passed)) { other = new.track?.uri; return }
         expected = null; passed.clear()
         val same = new.track != null && new.track.uri == now.track?.uri
+        if (!same && new.playing && away == null && there == null) {
+            // Spotify cannot play the user's files: it has come to one, or would leave one out
+            if (new.track != null && new.track.local && files.has(new.track)) { now = now.copy(context = new.context.ifEmpty { now.context }); if (!ours()) takeRow(new.track); return goTo(new.track) }
+            val old = now.track; val to = if (old == null || queued) null else besides(sequence(), old.uri, now.repeat == Repeat.All, 1)
+            if (to != null && to.local && now.playing && now.position(clock()) > old!!.ms - 3000) { if (!ours()) takeRow(to); return goTo(to) }
+            // by chance: what Spotify has chosen comes next here too
+            if (now.shuffle && ours() && new.track != null && row.any { it.uri == new.track.uri }) row = row.filter { it.uri != new.track.uri }.toMutableList().apply { add(indexOfFirst { it.uri == old?.uri } + 1, new.track) }
+        }
         val order = now.shuffle to now.repeat; val context = now.context
         // a song from a list is known better than the player tells it
         now = if (same) new.copy(track = now.track!!.copy(ms = new.track!!.ms.takeIf { it > 0 } ?: now.track!!.ms, coverLarge = now.track!!.coverLarge.ifEmpty { new.track.coverLarge })) else new
@@ -437,11 +451,32 @@ class Core(private val context: Context, private val places: Places, private val
 
     /** The songs in Spotify's order, or none if that is not known. */
     private fun sequence(): List<Track> {
-        if (onDisk) return row.filter(::can)
+        if (onDisk || there == null && ours()) return row.filter(::can)
         there?.let { return it.all }
         val uri = listUri(now.context); val list = lists[uri]
         if (list == null || isShownOtherwise(uri)) return line
-        return inOrder(list, numbers[uri]?.takeIf { it.snapshot == list.snapshot }?.at).filter { it.playable && !it.local }
+        return inOrder(list, numbers[uri]?.takeIf { it.snapshot == list.snapshot }?.at).filter { if (away == null) can(it) else it.playable && !it.local }
+    }
+    /** Own files stand among the songs that play: then the order is the one of [row], for Spotify leaves the files out. */
+    private fun ours() = !onDisk && away == null && row.any { it.uri == now.track?.uri }
+    private fun takeRow(to: Track) {
+        val uri = listUri(now.context); val list = lists[uri]
+        val all = sequence().ifEmpty { list?.let { view(it, settings.orders[uri] ?: ownOrder(uri), "") } ?: emptyList() }.distinctBy { it.uri }
+        row = if (all.any { it.uri == to.uri }) all else listOfNotNull(now.track, to); plain = row; later = 0
+        if (now.shuffle) mixRow()
+    }
+    private fun goTo(track: Track) = if (track.local) playFile(track, listUri(now.context)) else play(track, listUri(now.context).takeIf { it != MINE }, row, true)
+    /** Goes to the song beside if Spotify would go elsewhere. */
+    private fun stepOwn(by: Int): Boolean {
+        val to = discs[place + by]; val from = now.track
+        if (to == null || from == null || away != null) return false
+        if (!to.local) {
+            if (!ours()) return false
+            val uri = listUri(now.context); val list = lists[uri]
+            val its = if (list == null || now.shuffle) emptyList() else inOrder(list, numbers[uri]?.takeIf { it.snapshot == list.snapshot }?.at)
+            if (besides(its, from.uri, now.repeat == Repeat.All, by)?.uri == to.uri) return false // it does the same, and sooner
+        } else if (!files.has(to)) return false else if (!ours()) takeRow(to)
+        goTo(to); return true
     }
     /** Puts the song that has just begun into the row; the one that leaves is seen until it is gone. */
     private fun placed(track: Track?) {
@@ -459,7 +494,7 @@ class Core(private val context: Context, private val places: Places, private val
     private fun beside(side: Int, keep: Boolean = false) {
         val track = now.track ?: return
         val there = there
-        val new = if (!onDisk && there == null && (now.shuffle || queued && side > 0)) null else besides(sequence(), track.uri, there == null && now.repeat == Repeat.All, side)
+        val new = if (!onDisk && there == null && (now.shuffle && !ours() || queued && side > 0)) null else besides(sequence(), track.uri, there == null && now.repeat == Repeat.All, side)
         if (new != null) discs[place + side] = new else if (side > 0 && !keep) discs.remove(place + 1)
     }
     /** Where the order is not known, Spotify is asked what comes next, but only while the player is looked at. */
@@ -537,6 +572,7 @@ class Core(private val context: Context, private val places: Places, private val
         if (there != null) return order(overSpotify("PUT", if (playing) "play" else "pause")) { put("play", playing) }
         if (!playing) return steer({ pause() }, "PUT", "pause")
         val (track, context) = now.track!! to now.context
+        if (away == null && files.has(track)) { row = files.list.tracks; plain = row; return playFile(track, MINE, at) } // the computer has played it and is gone
         waking = ask {
             if (away != null || !reach()) return@ask io { api.steer("PUT", "play") }
             sounds = CompletableDeferred(); remote.resume()
@@ -546,29 +582,48 @@ class Core(private val context: Context, private val places: Places, private val
             start(track, context, if (listUri(context) in lists) row(context, track) else -1) { device -> if (canStart(listUri(context))) api.play(context, track.uri, device) else api.playTracks(listOf(track.uri), device) }
         }
     }
-    fun next() { if (onDisk) return stepFile(1); if (there != null) return stepThere(1); step(1); steer({ next() }, "POST", "next") }
+    fun next() { if (onDisk) return stepFile(1); if (there != null) return stepThere(1); if (stepOwn(1)) return; step(1); steer({ next() }, "POST", "next") }
     fun previous() { if (now.position(clock()) > 3000) seek(0) else before() }
     /** The song before this one, however far this one is. */
-    fun before() { if (onDisk) return stepFile(-1); if (there != null) return stepThere(-1); val far = now.position(clock()) > 2500; step(-1); steer({ if (far) seek(0); previous() }, "POST", "previous") } // from the middle of a song Spotify may only go to its beginning
+    fun before() { if (onDisk) return stepFile(-1); if (there != null) return stepThere(-1); if (stepOwn(-1)) return; val far = now.position(clock()) > 2500; step(-1); steer({ if (far) seek(0); previous() }, "POST", "previous") } // from the middle of a song Spotify may only go to its beginning
     fun seek(ms: Long, before: Long? = ms) { heardAt = before; set(now.copy(ms = ms, at = clock())); if (onDisk) sound.seek(ms); if (there != null) return order(overSpotify("PUT", "seek?position_ms=$ms")) { put("ms", ms) }; steer({ seek(ms) }, "PUT", "seek?position_ms=$ms") }
-    fun shuffle() { val on = !now.shuffle; now = now.copy(shuffle = on); if (onDisk) { if (on) mixRow() else row = plain; beside(-1) }; beside(1); askNext(); steer({ shuffle(on) }, "PUT", "shuffle?state=$on") }
+    fun shuffle() { val on = !now.shuffle; now = now.copy(shuffle = on); if (onDisk || ours()) { if (on) mixRow() else row = plain; beside(-1) }; beside(1); askNext(); steer({ shuffle(on) }, "PUT", "shuffle?state=$on") }
     fun repeat() { val to = Repeat.entries[(now.repeat.ordinal + 1) % 3]; now = now.copy(repeat = to); steer({ repeat(to) }, "PUT", "repeat?state=" + when (to) { Repeat.Off -> "off"; Repeat.All -> "context"; Repeat.One -> "track" }) }
     fun addToQueue(track: Track) { if (onDisk || track.local) return queueFiles(listOf(track)); queued = true; discs.remove(place + 1); steer({ queue(track.uri) }, "POST", "queue?uri=${encode(track.uri)}"); say(tr("Добавлено в очередь", "Added to queue")) }
 
     /** Starts a song in its list, or (from the search and the home page) this one and the ones below it. */
-    fun play(track: Track, uri: String?, rows: List<Track>) {
+    fun play(track: Track, uri: String?, rows: List<Track>) = play(track, uri, rows, false)
+    /** `going`: it is only another song of [row]. */
+    private fun play(track: Track, uri: String?, rows: List<Track>, going: Boolean) {
         if (track.local) {
             if (!files.has(track)) return say(tr("Этого файла нет на телефоне. Добавь его в «Локальные треки» в медиатеке", "This file isn't on the phone. Add it to “Local tracks” in the library"))
-            row = rows; plain = rows; later = 0
-            if (now.shuffle) { now = now.copy(track = track); mixRow() }
-            return playFile(track, uri ?: MINE)
+            fun here() {
+                row = rows.distinctBy { it.uri }; plain = row; later = 0
+                if (now.shuffle) { now = now.copy(track = track); mixRow() }
+                playFile(track, uri ?: MINE)
+            }
+            return if (there != null && away != null) fileThere(files.dress(track), uri, ::here) else here()
         }
         if (!track.playable) return say(tr("Этот трек сейчас недоступен в Spotify", "This track isn't available on Spotify right now"))
         val whole = uri != null && !isShownOtherwise(uri)
         val following = rows.dropWhile { it.uri != track.uri }.filter { it.playable && !it.local }.distinctBy { it.uri }
         val songs = following.map { it.uri }
         line = if (whole) emptyList() else following; queued = false
-        start(track, if (whole) contextOf(uri, me.uri) else uri ?: "", when { !whole -> -1; ":album:" in uri!! -> lists[uri]?.tracks?.indexOfFirst { it.uri == track.uri } ?: -1; else -> row(uri, track) }) { device -> if (whole) api.play(contextOf(uri, me.uri), track.uri, device) else api.playTracks(songs, device) }
+        val order = if (going) Triple(row, plain, later) else if (uri != null && rows.any { it.local && can(it) }) rows.distinctBy { it.uri }.let { Triple(it, it, 0) } else null
+        start(track, if (whole) contextOf(uri, me.uri) else uri ?: "", when { !whole -> -1; ":album:" in uri!! -> lists[uri]?.tracks?.indexOfFirst { it.uri == track.uri } ?: -1; else -> row(uri, track) }, { if (order != null) { row = order.first; plain = order.second; later = order.third; if (!going && now.shuffle) mixRow() } }) { device -> if (whole) api.play(contextOf(uri, me.uri), track.uri, device) else api.playTracks(songs, device) }
+    }
+    /** An own file while the computer plays: it plays there, and only here if nobody hears. */
+    private fun fileThere(track: Track, list: String?, here: () -> Unit) {
+        starting?.cancel(); offDisk(); passed.clear(); now.track?.let { passed += it.uri }
+        expected = track.uri; expectedAt = clock(); other = null
+        now = now.copy(track = track, playing = true, ms = 0, at = clock(), context = list ?: MINE); entered(); followed()
+        order({ here() }) { put("to", files.calledThere(track) + " " + (list?.takeIf { it.startsWith("spotify:playlist:") } ?: MINE)) }
+        starting = scope.launch {
+            delay(5000)
+            if (expected != track.uri) return@launch
+            expected = null; there?.let { heard(it.now, true) }
+            say(tr("Компьютер не включил этот файл: он ещё не дошёл туда, больше 50 МБ или там старый Rustify", "The computer didn't start this file: it hasn't arrived there yet, is larger than 50 MB, or Rustify there is old"))
+        }
     }
     /** Starts a list: a song by chance with the shuffle, else the first one that is shown. */
     fun playList(uri: String, shuffle: Boolean = now.shuffle) {
@@ -592,12 +647,12 @@ class Core(private val context: Context, private val places: Places, private val
 
     private var starting: Job? = null
     /** `row` is the number of the song in its list, as the Spotify app counts, or -1. */
-    private fun start(track: Track, context: String, row: Int, run: (String) -> Unit) {
+    private fun start(track: Track, context: String, row: Int, order: () -> Unit = {}, run: (String) -> Unit) {
         offDisk(); starting?.cancel(); waking?.cancel()
         val elsewhere = now.playing; val before = now.track?.uri; other = null
         expected = track.uri; expectedAt = clock(); passed.clear()
         now = now.copy(track = track, playing = true, ms = 0, at = clock(), context = context)
-        entered(); followed()
+        order(); entered(); followed()
         starting = ask {
             if (!remote.connected && away == null) { reach(); expectedAt = clock() }
             // the app on this phone starts a little sooner than over Spotify's site
@@ -641,7 +696,7 @@ class Core(private val context: Context, private val places: Places, private val
     /** Whether a song can be played here. */
     fun can(track: Track) = if (track.local) files.has(track) else track.playable
 
-    private fun offDisk() { if (onDisk) { onDisk = false; sound.stop(); row = emptyList(); plain = emptyList() } }
+    private fun offDisk() { if (onDisk) { onDisk = false; sound.stop() }; row = emptyList(); plain = emptyList() }
     private fun mixRow() { val first = now.track ?: return; if (plain.isEmpty()) plain = row; later = 0; row = listOf(first) + row.filter { it.uri != first.uri }.shuffled() }
     private fun playFile(track: Track, list: String, ms: Long = 0) {
         val file = files.of(track) ?: return
@@ -663,7 +718,7 @@ class Core(private val context: Context, private val places: Places, private val
         val next = all.getOrNull(to) ?: if (now.repeat == Repeat.All && all.isNotEmpty()) all[to.mod(all.size)] else null
         if (next == null) { if (by < 0) return seek(0); sound.pause(); sound.seek(0); return set(now.copy(playing = false, ms = 0, at = clock())) }
         if (by > 0 && later > 0) later--
-        if (next.local) playFile(next, now.context) else play(next, now.context.takeIf { it != MINE }, row)
+        goTo(next)
     }
     /** Files stand in no queue of Spotify: they get their place here, while one plays. */
     private fun queueFiles(songs: List<Track>) {
@@ -921,15 +976,15 @@ class Core(private val context: Context, private val places: Places, private val
 
     /** `from` is the list in which the song was touched. */
     fun menu(track: Track, from: String? = null) { sheet = Sheet.Song(track, from); if (from != null && from != LIKED && ":playlist:" in from && !isShownOtherwise(from) && from !in lists) loadList(from); if (track.uri !in saved && track.uri.startsWith("spotify:track:")) ask(quiet = true) { saved[track.uri] = io { api.isSaved(track.uri) } } }
-    fun loadQueue() { sheet = Sheet.Queue; if (onDisk) { queue = row.filter(::can).let { all -> all.drop(all.indexOfFirst { it.uri == now.track?.uri } + 1) }; return }; there?.let { t -> queue = t.all.drop(t.all.indexOfFirst { it.uri == now.track?.uri } + 1); return }; ask("queue") { queue = io { api.queue() } } }
+    fun loadQueue() { sheet = Sheet.Queue; if (onDisk || there == null && ours() && !queued) { queue = row.filter(::can).let { all -> all.drop(all.indexOfFirst { it.uri == now.track?.uri } + 1) }; return }; there?.let { t -> queue = t.all.drop(t.all.indexOfFirst { it.uri == now.track?.uri } + 1); return }; ask("queue") { queue = io { api.queue() } } }
     fun loadDevices() { sheet = Sheet.Devices; devices = null; ask("devices") { devices = io { api.devices() } } }
     /** A song of the queue: what stands before it is left out. */
     fun playQueued(track: Track) {
-        if (there == null) return play(track, null, queue ?: return)
+        if (there == null) return if ((onDisk || ours()) && row.any { it.uri == track.uri }) goTo(track) else play(track, null, queue ?: return)
         starting?.cancel(); if (expected == null) passed.clear(); now.track?.let { passed += it.uri }
         expected = track.uri; expectedAt = clock(); other = null
         now = now.copy(track = track, ms = 0, at = clock()); entered(); followed()
-        order({ io { api.playTracks(listOf(track.uri), "") } }) { put("to", track.uri) }
+        order({ io { api.playTracks(listOf(track.uri), "") } }) { put("to", files.calledThere(track)) }
     }
     fun moveTo(device: Device) { gone = circle.there?.stamp ?: 0; sheet = null; offDisk(); ask { io { api.moveTo(device.id) }; away = device.takeIf { !isHere(it, false) }; delay(1000); if (remote.connected) remote.refresh(); glance() } }
 
@@ -1066,9 +1121,10 @@ class Core(private val context: Context, private val places: Places, private val
         val body = buildJsonObject { put("key", secrets.friend); put("name", me.name); put("cover", me.cover); more() }.toString()
         scope.launch {
             val answer = runCatching { io { http.newCall(Request.Builder().url(places.friends).post(body.toRequestBody("application/json".toMediaType())).build()).execute().use { if (it.code == 200) Json.parseToJsonElement(it.body.string()) else null } } }.getOrNull()
-            if (answer == null) { circle = circle.copy(lost = true); failed() } else if (settings.friends) { circle = circle(answer, wall(), clock()); then(answer); told() } else failed()
+            if (answer == null) { circle = circle.copy(lost = true); failed() } else if (settings.friends) { circle = known(answer); then(answer); told() } else failed()
         }
     }
+    private fun known(answer: JsonElement) = circle(answer, wall(), clock()).let { it.copy(there = it.there?.let { t -> files.dress(t, listOfNotNull(now.track) + lists.values.filter { l -> l.uri != MINE }.flatMap { l -> l.tracks.filter { s -> s.local } }) }) }
     /** The server has told how things are. */
     private fun told() { if (circle.devices == 0) { if (shared != null) share(null); if (files.at > 0 || files.sent != null) keep(files.copy(looks = emptyMap(), at = 0, sent = null)) } else { syncCuts(); syncLooks(); carry() }; thereCame() }
     /** The friends' songs come by themselves while the program is seen. */
@@ -1076,7 +1132,7 @@ class Core(private val context: Context, private val places: Places, private val
         if (socket != null || !settings.friends || !visible || secrets.friend.isEmpty()) return
         val line = http.newBuilder().callTimeout(0, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS).pingInterval(45, TimeUnit.SECONDS).build()
         socket = line.newWebSocket(Request.Builder().url(places.friends).header("rustify-key", secrets.friend).build(), object : WebSocketListener() {
-            override fun onMessage(webSocket: WebSocket, text: String) { runCatching { Json.parseToJsonElement(text) }.getOrNull()?.let { scope.launch { if (socket == webSocket && settings.friends) { circle = circle(it, wall(), clock()); told() } } } }
+            override fun onMessage(webSocket: WebSocket, text: String) { runCatching { Json.parseToJsonElement(text) }.getOrNull()?.let { scope.launch { if (socket == webSocket && settings.friends) { circle = known(it); told() } } } }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = again(webSocket)
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = again(webSocket)
             private fun again(webSocket: WebSocket) { scope.launch { if (socket == webSocket) { delay(10_000); if (socket == webSocket) { socket = null; watchFriends() } } } }

@@ -26,7 +26,7 @@ LISTS = {}
 def rows(n):
     if n not in LISTS: LISTS[n] = made(n)
     return LISTS[n]
-def made(n): return [{"added_at": when(i), "added_by": {"id": "anna"}, "item": song((i * 7 + n) % 457)} for i in range(457 if n == 0 else 30)] if n != 1 else [local("track01", ""), {"added_at": when(0), "added_by": {"id": "anna"}, "item": song(8)}, local("Туман", "Ёж"), local("Only at home", "Nobody")] + [{"added_at": when(i), "added_by": {"id": "anna"}, "item": song(i * 7 + 1)} for i in range(1, 12)]
+def made(n): return [{"added_at": when(i), "added_by": {"id": "anna"}, "item": song((i * 7 + n) % 457)} for i in range(457 if n == 0 else 30)] if n != 1 else [local("track01", ""), {"added_at": when(0), "added_by": {"id": "anna"}, "item": song(8)}, local("Туман", "Ёж"), local("Only at home", "Nobody")] + [{"added_at": when(i), "added_by": {"id": "anna"}, "item": song(i * 7 + 1)} for i in range(2, 13)]
 def local(name, by): return {"added_at": when(0), "added_by": {"id": "anna"}, "is_local": True, "item": {"type": "track", "uri": f"spotify:local:{by}::{name}:14", "name": name, "artists": [{"name": by, "uri": None}] if by else [], "album": {"name": "", "images": []}, "duration_ms": 14000, "is_local": True}}
 
 lock = threading.RLock()
@@ -115,7 +115,7 @@ class Spotify(BaseHTTPRequestHandler):
                 elif what == "play" and body:
                     if "uris" in body: P["line"], P["at"], P["context"] = [number(x) for x in body["uris"]], 0, ""
                     else:
-                        c = P["context"] = body["context_uri"]; line = [number(r["track"]["uri"]) for r in LIKED] if c.endswith("collection") else [number(r["item"]["uri"]) for r in rows(number(c))] if ":playlist:" in c else list(range(number(c) % 12, 120, 12))
+                        c = P["context"] = body["context_uri"]; line = [number(r["track"]["uri"]) for r in LIKED] if c.endswith("collection") else [number(r["item"]["uri"]) for r in rows(number(c)) if not r.get("is_local")] if ":playlist:" in c else list(range(number(c) % 12, 120, 12))
                         P["line"] = line; at = body.get("offset", {}).get("uri"); P["at"] = line.index(number(at)) if at and number(at) in line else 0
                     put(0); P["playing"] = True
                 elif what == "play": put(ms); P["playing"] = True

@@ -20,6 +20,22 @@ class FilesTest {
         assertNull(files.of(foreign("Туман", "Кто-то")))
         assertNull(files.of(Track("spotify:track:1", "track01")))
     }
+    @Test fun `a file that plays on the computer is the one that lies here`() {
+        val a = "ab".repeat(16); val files = Files(listOf(mine(a, "one")), mapOf(a to Dress(name = "Имя", cover = "file:///c")))
+        val other = Track("rustify:there:" + "cd".repeat(16), "Other", local = true)
+        val there = files.dress(There(1, Now(Track("rustify:there:$a", "one", local = true)), listOf(other), emptyList()), emptyList())
+        assertEquals(listOf("rustify:local:$a", "Имя", "file:///c"), there.now.track!!.let { listOf(it.uri, it.name, it.cover) })
+        assertEquals("one that is only there stays as it was told", listOf(other), there.before)
+        assertEquals("rustify:there:$a", files.calledThere(there.now.track!!)); assertEquals("spotify:track:1", files.calledThere(Track("spotify:track:1", "x")))
+        val shown = foreign("one"); val again = files.dress(There(1, Now(Track("rustify:there:$a", "one", local = true)), emptyList(), emptyList()), listOf(shown))
+        assertEquals("it stays the row of the playlist that was touched", shown.uri, again.now.track!!.uri)
+    }
+    @Test fun `the player calls a file like the list does`() {
+        val look = Dress(uri = "spotify:local:::A+-+song:60", file = "A - song ", ms = 60_000, name = "song", artist = "A", cover = "file:///c")
+        val bare = foreign("A - song")
+        for (files in listOf(Files(listOf(mine("a", "song", "A", "A - song")), mapOf("a" to look)), Files(looks = mapOf("a" to look))))
+            assertEquals(listOf("song", "A", "file:///c"), files.dress(bare).let { listOf(it.name, it.by, it.cover) })
+    }
     @Test fun `names and covers of the computer are shown`() {
         val far = foreign("Song", "X")
         val files = Files(listOf(mine("a", "one"), mine("b", "two", stem = "Two", ms = 61_000)), mapOf("a" to Dress(name = "Имя", artist = "Кто", cover = "file:///new"), "other" to Dress(file = "two", ms = 60_000, name = "Второй"), "c" to Dress(far.uri, name = "Там", artist = "")))

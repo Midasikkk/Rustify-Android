@@ -19,6 +19,7 @@ import kotlin.math.abs
 /** The list of the user's own files, and how the address of one begins; after it stands what the file is known by on all devices. */
 const val MINE = "rustify:local"
 private const val MARK = "$MINE:"
+private const val THERE = "rustify:there:"
 
 /** An own file: where it lies, and its name without the ending. */
 @Immutable @Serializable data class Mine(val track: Track, val file: String, val stem: String) { val id get() = track.uri.removePrefix(MARK) }
@@ -35,7 +36,7 @@ private const val MARK = "$MINE:"
     fun dress(track: Track): Track {
         if (!track.local) return track
         val mine = of(track)
-        val look = looks.values.find { it.uri == track.uri } ?: mine?.let(::looks)
+        val look = looks.values.find { it.uri == track.uri } ?: mine?.let(::looks) ?: looks.values.find { mine == null && it.file.isNotEmpty() && (alike(it.file, track.name) || alike(it.file, "${track.by} - ${track.name}")) }
         val cover = look?.cover?.ifEmpty { null } ?: mine?.track?.cover ?: track.cover
         val new = if (look == null) track else track.copy(name = look.name, artists = if (look.artist.isEmpty()) emptyList() else listOf(Named(look.artist)))
         return new.copy(cover = cover, coverLarge = cover, ms = mine?.track?.ms?.takeIf { it > 0 } ?: track.ms)
@@ -52,6 +53,16 @@ private const val MARK = "$MINE:"
             ?: songs.find { alike(it.track.name, track.name) && (track.artists.isEmpty() || alike(it.track.by, track.by)) }
     }
     fun has(track: Track) = of(track) != null
+    /** What the computer plays, with its files as they stand in the lists here ([rows]), or else as the computer calls them. */
+    fun dress(there: There, rows: List<Track>): There {
+        fun known(track: Track): Track {
+            val mine = songs.find { it.id == track.uri.removePrefix(THERE) } ?: return track
+            return dress(rows.find { it.local && of(it) == mine } ?: track.copy(uri = mine.track.uri))
+        }
+        return there.copy(now = there.now.copy(track = there.now.track?.let(::known)), before = there.before.map(::known), next = there.next.map(::known))
+    }
+    /** How the computer is told of a song: a file by what is in it. */
+    fun calledThere(track: Track) = if (track.uri.startsWith(THERE)) track.uri else of(track)?.let { THERE + it.id } ?: track.uri
 }
 private fun alike(a: String, b: String) = a.trim().equals(b.trim(), true)
 
