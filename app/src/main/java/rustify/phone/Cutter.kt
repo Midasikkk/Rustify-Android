@@ -29,7 +29,7 @@ private val RED = Color(0xffff5c7a)
     var goal by remember(track.uri) { mutableStateOf(Span(0f, length.toFloat())) }
     var view by remember(track.uri) { mutableStateOf(goal) }
     var touched by remember(track.uri) { mutableStateOf(false) }
-    LaunchedEffect(track.uri) { core.findCurve() }
+    LaunchedEffect(track.uri) { core.findCurve(); core.choosing() }
     LaunchedEffect(curve) { if (curve != null && !touched) cut = partAt(marks, length, core.now.position(clock())) }
     // it glides to what was asked for; under the fingers it is there at once
     LaunchedEffect(goal) { var last = 0L; while (view != goal) withFrameNanos { at ->
@@ -81,7 +81,7 @@ private val RED = Color(0xffff5c7a)
                 val other = core.cuts.find { first in it.from until it.to && it != old }
                 if (again) { partAt(marksNow, length, first).let { choose(it.from, it.to) }; end = true }
                 else if (other != null) { old = other; choose(other.from, other.to) }
-                else core.seek(first)
+                else { core.seek(first); if (!core.now.playing) core.playPause() }
             }
         }.drawBehind {
             fun x(ms: Float) = size.width * view.part(ms)
@@ -147,8 +147,8 @@ private val RED = Color(0xffff5c7a)
         }
         Words(((cut.to - cut.from) / 1000.0).let { tr("Пропустится %.3f с".format(java.util.Locale.ROOT, it).replace('.', ','), "%.3f s skipped".format(java.util.Locale.ROOT, it)) }, 13, Modifier.padding(top = 10.dp), paint.sub)
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.spacedBy(8.dp)) {
-            Pill(tr("Послушать стык", "Preview"), Modifier.weight(1.25f), icon = Icons.play) { core.tryCut(cut) }
-            Pill(tr("Сохранить", "Save"), Modifier.weight(1f), true) { core.keepCuts(added(core.cuts.filter { it != old }, cut)); core.sheet = null; core.say(tr("Готово, эта часть играть не будет", "Done, this part won't play")) }
+            Pill(tr("Послушать стык", "Preview"), Modifier.weight(1.25f), icon = Icons.play) { core.tryCut(cut, old) }
+            Pill(tr("Сохранить", "Save"), Modifier.weight(1f), true) { core.sheet = null; core.keepCuts(added(core.cuts.filter { it != old }, cut), cut); core.say(tr("Готово, эта часть играть не будет", "Done, this part won't play")) }
         }
         if (core.cuts.isNotEmpty()) Words(tr("Уже пропускаются", "Skipped already"), 14, Modifier.padding(top = 16.dp, bottom = 4.dp), paint.sub)
         core.cuts.forEach { c -> Row(Modifier.fillMaxWidth().tap(0.98f) { old = c; choose(c.from, c.to) }, verticalAlignment = Alignment.CenterVertically) { Words("${exact(c.from)} – ${exact(c.to)}", 16, Modifier.weight(1f), if (c == old) paint.button else paint.text); Press(Icons.trash, tr("Вернуть", "Bring back"), 20.dp, paint.sub) { if (old == c) old = null; core.keepCuts(core.cuts - c) } } }

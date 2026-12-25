@@ -45,6 +45,7 @@ class LogicTest {
         assertNull(entered(cuts, 59_800, 59_900))
         assertNull(entered(cuts, 70_000, 70_100))
         assertNull(entered(cuts, null, 70_000))
+        assertEquals("the beginning is told late", Cut(300, 5000), entered(listOf(Cut(300, 5000)), null, 700)); assertNull(entered(listOf(Cut(9000, 12_000)), null, 10_000))
         assertEquals(940L, waitFor(cuts, 59_000)); assertNull(waitFor(cuts, 70_000))
         assertEquals(listOf(Cut(10, 50), Cut(60, 70)), added(added(listOf(Cut(10, 20), Cut(40, 50)), Cut(60, 70)), Cut(15, 40)))
     }

@@ -41,6 +41,8 @@ sealed interface Sheet { data class Song(val track: Track, val from: String?) : 
 fun clock() = SystemClock.elapsedRealtime()
 fun wall() = System.currentTimeMillis()
 
+private const val STAY = 900L // so long before its end a song stops while its parts are chosen
+
 /** What the program knows and does. Everything here happens on the main thread. */
 class Core(private val context: Context, private val places: Places, private val remote: Remote, private val trial: Boolean) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -545,24 +547,37 @@ class Core(private val context: Context, private val places: Places, private val
         if (sheet == Sheet.Queue) loadQueue()
     }
     private var cutting: Job? = null
-    private var trialCut: Cut? = null
+    private var trialCut: Cut? = null; private var trialOld: Cut? = null
     private fun followed() {
         cutting?.cancel()
         if (sleep == 0L) dozing()
         Triple(now.track?.uri, now.playing, now.context).let { if (it != keptNow) { keptNow = it; keepNow() } }
         if (now.playing) Playing.start(context)
-        val cuts = trialCut?.let { cuts + it } ?: cuts
-        // Rustify on the computer jumps by itself
-        if (now.playing && cuts.isNotEmpty() && away?.name != "Rustify") cutting = scope.launch {
+        // Rustify on the computer jumps by itself, but knows nothing of what is only tried out
+        val cuts = (if (away?.name == "Rustify") emptyList() else cuts.filter { trialCut == null || it != trialOld }) + listOfNotNull(trialCut)
+        // a song that was asked for but does not play yet cannot be jumped in: that would hit the one before
+        if (now.playing && expected == null && (cuts.isNotEmpty() || sheet == Sheet.Cutter)) cutting = scope.launch {
             while (true) {
-                val at = now.position(clock())
+                val at = now.position(clock()); val end = now.track?.ms ?: 0; val choosing = sheet == Sheet.Cutter
+                // the song stays while its parts are chosen
+                if (choosing && end > 2 * STAY && at >= end - STAY) return@launch playPause()
                 val cut = entered(cuts, heardAt, at)
                 heardAt = at
-                if (cut != null) { val end = now.track?.ms ?: 0; if (cut.to >= end - 700) next() else seek(cut.to); return@launch }
-                delay((waitFor(cuts, at) ?: return@launch).coerceIn(15, 1000))
+                if (cut != null) { if (cut.to < end - 700) jump(cut) else if (choosing) { playPause(); say(tr("Здесь трек закончится", "The song will end here")) } else next(); return@launch }
+                delay(listOfNotNull(waitFor(cuts, at), (end - STAY - at).takeIf { choosing && it > 0 }).minOrNull()?.coerceIn(15, 1000) ?: return@launch)
             }
         }
         tellFriends()
+    }
+    private var landing: Job? = null
+    /** Leaves out a part. Spotify does not always hear it while a song begins: then once more. */
+    private fun jump(cut: Cut, tries: Int = 0) {
+        val song = now.track?.uri
+        seek(cut.to)
+        if (away == null && !onDisk) landing = scope.launch {
+            delay(900); remote.refresh(); delay(400)
+            if (now.track?.uri == song && now.playing && tries < 2 && now.position(clock()) in cut.from until cut.to - 500) { Log.i("rustify", "the jump was not heard"); jump(cut, tries + 1) }
+        }
     }
 
     private fun set(new: Now) { now = new; followed() }
@@ -596,7 +611,8 @@ class Core(private val context: Context, private val places: Places, private val
     fun previous() { if (now.position(clock()) > 3000) seek(0) else before() }
     /** The song before this one, however far this one is. */
     fun before() { if (onDisk) return stepFile(-1); if (there != null) return stepThere(-1); if (stepOwn(-1)) return; val far = now.position(clock()) > 2500; step(-1); steer({ if (far) seek(0); previous() }, "POST", "previous") } // from the middle of a song Spotify may only go to its beginning
-    fun seek(ms: Long, before: Long? = ms) { heardAt = before; set(now.copy(ms = ms, at = clock())); if (onDisk) sound.seek(ms); if (there != null) return order(overSpotify("PUT", "seek?position_ms=$ms")) { put("ms", ms) }; steer({ seek(ms) }, "PUT", "seek?position_ms=$ms") }
+    fun seek(ms: Long, before: Long? = ms.takeIf { it >= 1000 }) { landing?.cancel(); heardAt = before; // from the very beginning a part there is left out again
+        set(now.copy(ms = ms, at = clock())); if (onDisk) sound.seek(ms); if (there != null) return order(overSpotify("PUT", "seek?position_ms=$ms")) { put("ms", ms) }; steer({ seek(ms) }, "PUT", "seek?position_ms=$ms") }
     fun shuffle() { val on = !now.shuffle; now = now.copy(shuffle = on); if (onDisk || ours()) { if (on) mixRow() else row = plain; beside(-1) }; beside(1); askNext(); steer({ shuffle(on) }, "PUT", "shuffle?state=$on") }
     fun repeat() { val to = Repeat.entries[(now.repeat.ordinal + 1) % 3]; now = now.copy(repeat = to); steer({ repeat(to) }, "PUT", "repeat?state=" + when (to) { Repeat.Off -> "off"; Repeat.All -> "context"; Repeat.One -> "track" }) }
     fun addToQueue(track: Track) { if (onDisk || track.local) return queueFiles(listOf(track)); queued = true; discs.remove(place + 1); steer({ queue(track.uri) }, "POST", "queue?uri=${encode(track.uri)}"); say(tr("Добавлено в очередь", "Added to queue")) }
@@ -1057,16 +1073,24 @@ class Core(private val context: Context, private val places: Places, private val
         }
         return volumeOf.second
     }
-    fun tryCut(cut: Cut) { trialCut = cut; if (!now.playing) playPause(); seek((cut.from - 3000).coerceAtLeast(0), (cut.from - 3000).takeIf { it >= 0 }) }
+    /** `old`: the part that is being changed. */
+    fun tryCut(cut: Cut, old: Cut?) { trialCut = cut; trialOld = old; seek((cut.from - 3000).coerceAtLeast(0), (cut.from - 3000).takeIf { it >= 0 }); if (!now.playing) playPause() }
+    /** The window for the parts is open. */
+    fun choosing() { if (now.playing) { heardAt = now.position(clock()); followed() } }
     fun endTrial() { if (trialCut != null) { trialCut = null; followed() } }
-    fun keepCuts(new: List<Cut>) {
+    /** `fresh`: the one that was just chosen; the music goes on behind it if it is in there. */
+    fun keepCuts(new: List<Cut>, fresh: Cut? = null) {
         val track = now.track ?: return
         cuts = new
         cutsOf = if (new.isEmpty()) cutsOf - track.uri else cutsOf + (track.uri to new)
         val all = cutsOf
         scope.launch { io { store.keep("cuts", CUTS, all) } }
         shareCuts(track.uri)
-        heardAt = now.position(clock()); followed()
+        trialCut = null
+        val at = now.position(clock()); val inside = new.find { fresh != null && fresh.from >= it.from && fresh.to <= it.to && at in it.from until it.to }
+        if (inside != null && inside.to < track.ms - 700) return jump(inside)
+        if (inside != null && now.playing) return next()
+        heardAt = at; followed()
     }
 
     // --- friends

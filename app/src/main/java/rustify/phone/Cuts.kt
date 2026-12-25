@@ -7,10 +7,11 @@ import kotlin.math.*
 @Serializable data class Cut(val from: Long, val to: Long)
 
 const val SHORTEST = 500L
+private const val BEGIN = 1500L // when a song has just begun, it is told a moment later
 private const val EARLY = 60L // it takes a moment until Spotify has jumped
 
-/** The cut that begins now. Whoever jumps into the middle of one wants to hear it, so it has to be entered from before; `before` null: the song has just begun. */
-fun entered(cuts: List<Cut>, before: Long?, at: Long): Cut? = cuts.find { at + EARLY >= it.from && at < it.to && (if (before == null) it.from == 0L else before < it.from) }
+/** The cut that begins now. Whoever jumps into the middle of one wants to hear it, so it has to be entered from before; `before` null: the song has just begun, or is not heard from before a part at its beginning. */
+fun entered(cuts: List<Cut>, before: Long?, at: Long): Cut? = cuts.find { at + EARLY >= it.from && at < it.to && (if (before == null) it.from < BEGIN else before < it.from) }
 
 /** Milliseconds until the next cut begins. */
 fun waitFor(cuts: List<Cut>, at: Long): Long? = cuts.mapNotNull { (it.from - at - EARLY).takeIf { w -> w >= 0 } }.minOrNull()
