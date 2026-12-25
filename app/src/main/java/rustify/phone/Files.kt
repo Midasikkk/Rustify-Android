@@ -25,8 +25,10 @@ private const val MARK = "$MINE:"
 /** How a file is called on the computer and what cover it has there; [uri] if it is one that stands in Spotify's own playlists. */
 @Immutable @Serializable data class Dress(val uri: String = "", val file: String = "", val ms: Long = 0, val name: String = "", val artist: String = "", val cover: String = "")
 
-/** [at]: the number of the last change on the server that is known here. */
-@Immutable @Serializable data class Files(val songs: List<Mine> = emptyList(), val looks: Map<String, Dress> = emptyMap(), val at: Long = 0) {
+/** [at]: the number of the last change on the server that is known here; [sent]: the files that it knows to be here, nothing if it was never told. */
+@Immutable @Serializable data class Files(val songs: List<Mine> = emptyList(), val looks: Map<String, Dress> = emptyMap(), val at: Long = 0, val sent: Set<String>? = null) {
+    /** What is new for the server, and what is gone. */
+    fun untold(): Pair<List<Mine>, Set<String>> = songs.filter { it.id !in sent.orEmpty() } to sent.orEmpty() - songs.map { it.id }.toSet()
     private fun looks(mine: Mine) = looks[mine.id] ?: looks.values.find { alike(it.file, mine.stem) && it.ms > 0 && abs(it.ms - mine.track.ms) < 2000 }
 
     /** The song as the user wants it to be shown. */
@@ -63,8 +65,9 @@ fun named(title: String, artist: String, stem: String): Pair<String, String> = w
 /** Reads what the user has chosen; the file stays where it is. Nothing if it is no music. */
 fun take(context: Context, file: Uri): Mine? = runCatching {
     val all = context.contentResolver
-    all.takePersistableUriPermission(file, Intent.FLAG_GRANT_READ_URI_PERMISSION) // or else it could not be opened any more after the next start
-    val stem = all.query(file, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }.orEmpty().substringBeforeLast('.')
+    val own = file.scheme == "file" // it came from another device
+    if (!own) all.takePersistableUriPermission(file, Intent.FLAG_GRANT_READ_URI_PERMISSION) // or else it could not be opened any more after the next start
+    val stem = if (own) File(file.path!!).nameWithoutExtension else all.query(file, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }.orEmpty().substringBeforeLast('.')
     val sum = MessageDigest.getInstance("SHA-256")
     all.openInputStream(file)!!.use { val part = ByteArray(1 shl 16); while (true) { val n = it.read(part); if (n < 0) break; sum.update(part, 0, n) } }
     val id = sum.digest().take(16).joinToString("") { "%02x".format(it) }

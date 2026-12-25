@@ -49,4 +49,14 @@ class FilesTest {
         assertEquals(all, near.zoom(0.01f, 0f, 100_000))
         assertEquals(listOf(100L, 10L, 1L), listOf(100_000f, 20_000f, 700f).map { Span(0f, it).step })
     }
+
+    @Test fun `names from elsewhere are only names`() = assertEquals(
+        listOf("Ёж - Туман.mp3", "_.._.._x_y.MP3", "_.wav", null, null, null),
+        listOf("Ёж - Туман.mp3", "../../x/y.MP3", " .wav", "song.exe", "song", "old.wma").map(::songName))
+
+    @Test fun `only what is new is told`() {
+        val files = Files(listOf(mine("a", "one"), mine("b", "two")))
+        assertEquals(listOf("a", "b") to emptySet<String>(), files.untold().let { (new, gone) -> new.map { it.id } to gone })
+        assertEquals(listOf("b") to setOf("c"), files.copy(sent = setOf("a", "c")).untold().let { (new, gone) -> new.map { it.id } to gone })
+    }
 }

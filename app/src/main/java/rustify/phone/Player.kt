@@ -75,6 +75,7 @@ fun large(url: String) = url.replace("ab67616d00001e02", "ab67616d0000b273")
     val track = now.track ?: return
     val time = rememberClock(now.playing && live)
     val view = rememberView(core)
+    AnimatedVisibility(core.lyricsOpen, enter = fadeIn(tween(400)), exit = fadeOut(tween(350))) { Backdrop(track.coverLarge.ifEmpty { track.cover }, now.playing && live) }
     Column(Modifier.fillMaxSize().systemBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Press(Icons.down, tr("Свернуть", "Close")) { core.playerOpen = false }
@@ -231,7 +232,7 @@ fun mayListen(context: android.content.Context) = context.checkSelfPermission(an
     }
 }
 
-/** The lyrics: the sung line is in the light, and the light runs through its words. */
+/** The lyrics: the sung line is in the light, and the light runs through its words and glows around them. */
 @Composable private fun Verses(core: Core, time: LongState) {
     val lyrics = core.lyrics
     val view = LocalView.current
@@ -273,13 +274,14 @@ fun mayListen(context: android.content.Context) = context.checkSelfPermission(an
         for (n in 0..2) drawCircle(light, 5.dp.toPx(), Offset((7 + 18 * n).dp.toPx(), this.size.height / 2), alpha = dim.value + (1 - dim.value) * shine.value * (part * 3 - n).coerceIn(0f, 1f))
     })
     val layout = remember { arrayOfNulls<TextLayoutResult>(1) }
+    val layer = remember { androidx.compose.ui.graphics.Paint() }
     // where every word begins and ends among the letters
     val ends = remember(line) { var at = 0; line.words.map { at += it.text.length; at } }
     BasicText(line.text, shape.drawWithContent {
         val text = layout[0] ?: return@drawWithContent
-        drawText(text, light, alpha = dim.value)
+        drawText(text, light, alpha = dim.value, shadow = Shadow.None) // the brush would keep the last glow
         if (shine.value <= 0.01f) return@drawWithContent
-        if (line.words.size == 1) return@drawWithContent drawText(text, light, alpha = shine.value)
+        if (line.words.size == 1) return@drawWithContent drawText(text, light, alpha = shine.value, shadow = Shadow(light.copy(alpha = 0.6f * shine.value), Offset.Zero, 10.dp.toPx()))
         val at = ms(); val soft = 14.dp.toPx()
         for (row in 0 until text.lineCount) {
             val first = text.getLineStart(row); val last = text.getLineEnd(row, true)
@@ -296,7 +298,14 @@ fun mayListen(context: android.content.Context) = context.checkSelfPermission(an
                 if (part < 1f) break
             }
             if (x <= -soft) continue
-            clipRect(-soft, text.getLineTop(row), x + soft, text.getLineBottom(row)) { drawText(text, Brush.horizontalGradient(listOf(light, light.copy(alpha = 0f)), x - soft, x + soft), alpha = shine.value) }
+            // the glow goes with the light and stays behind it for a while
+            val room = 12.dp.toPx(); val from = x - 170.dp.toPx(); val to = x + 15.dp.toPx(); val top = text.getLineTop(row) - room; val high = text.getLineBottom(row) + room - top
+            drawContext.canvas.saveLayer(Rect(max(from, -room), top, to, top + high), layer)
+            clipRect(from, top, to, top + high) { drawText(text, light, shadow = Shadow(light, Offset.Zero, 10.dp.toPx())) }
+            drawRect(Brush.horizontalGradient(0f to Color.Transparent, 0.5f to light.copy(alpha = 0.24f), 0.72f to light.copy(alpha = 0.48f), 0.87f to light.copy(alpha = 0.48f), 1f to Color.Transparent, startX = from, endX = to), Offset(from - 2, top - 2), Size(to - from + 4, high + 4), alpha = shine.value, blendMode = BlendMode.DstIn)
+            drawRect(Brush.verticalGradient(0f to Color.Transparent, room / high to light, 1 - room / high to light, 1f to Color.Transparent, startY = top, endY = top + high), Offset(from - 2, top - 2), Size(to - from + 4, high + 4), blendMode = BlendMode.DstIn) // the glow of the rows beside it ends softly too
+            drawContext.canvas.restore()
+            clipRect(-soft, text.getLineTop(row), x + soft, text.getLineBottom(row)) { drawText(text, Brush.horizontalGradient(listOf(light, light.copy(alpha = 0f)), x - soft, x + soft), alpha = shine.value, shadow = Shadow.None) }
         }
     }, TextStyle(color = light, fontSize = 27.sp, lineHeight = 35.sp, fontWeight = FontWeight.Bold), onTextLayout = { layout[0] = it })
 }

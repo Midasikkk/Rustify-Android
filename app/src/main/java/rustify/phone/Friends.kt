@@ -12,7 +12,11 @@ data class Friend(val id: String, val name: String, val cover: String, val track
     /** Since when nothing plays. */
     val since get() = if (playing) end else at
 }
-@Immutable data class Circle(val code: String = "", val owner: Boolean = false, val all: List<Friend> = emptyList(), val lost: Boolean = false, val devices: Int = 0, val cut: Long = 0, val file: Long = 0)
+@Immutable data class Circle(val code: String = "", val owner: Boolean = false, val all: List<Friend> = emptyList(), val lost: Boolean = false, val devices: Int = 0, val cut: Long = 0, val file: Long = 0, val todo: Boolean = false, val there: There? = null)
+/** What Rustify on the computer plays, and what stands beside it there: in [before] the nearest comes first. [stamp]: the number of this message. */
+@Immutable data class There(val stamp: Long, val now: Now, val before: List<Track>, val next: List<Track>) {
+    val all get() = before.asReversed() + listOfNotNull(now.track) + next
+}
 
 /** What the friends were told last. */
 data class Told(val song: String, val playing: Boolean, val start: Long) {
@@ -45,12 +49,21 @@ fun songFor(now: Now, clock: Long): JsonElement {
     return buildJsonObject { put("track", whole.encodeToString(Track.serializer(), harmless(track))); put("length", track.ms); put("ms", now.position(clock)); put("playing", now.playing) }
 }
 
-fun circle(answer: JsonElement, wall: Long): Circle {
+/** Songs from the user's own computer; a file there has a name instead of an address. */
+fun there(row: JsonElement?, clock: Long): There? {
+    fun song(it: JsonElement?) = runCatching { json.decodeFromJsonElement(Track.serializer(), it!!) }.getOrNull()?.let { t -> harmless(t).let { if (Regex("rustify:there:[0-9a-f]{32}").matches(t.uri)) it.copy(uri = t.uri, local = true, playable = true) else it } }?.takeIf { it.uri.isNotEmpty() }
+    val track = song(row["song"]) ?: return null
+    val playing = row["playing"].yes; val ms = row["ms"].num
+    val now = Now(track, playing, if (playing) ms + row["ago"].num else ms, clock, row["shuffle"].yes, Repeat.entries.find { it.name == row["repeat"].str } ?: Repeat.Off, row["context"].str)
+    return There(row["at"].num, now, row["prev"].list.mapNotNull(::song), row["next"].list.mapNotNull(::song))
+}
+
+fun circle(answer: JsonElement, wall: Long, clock: Long = 0): Circle {
     val all = answer["friends"].list.map { f ->
         val track = runCatching { json.decodeFromString(Track.serializer(), f["track"].str) }.getOrNull()?.let(::harmless)?.takeIf { it.name.isNotEmpty() }
         Friend(f["id"].str, f["name"].str.take(60), f["cover"].str.takeIf(::isPicture) ?: "", track, track != null && f["playing"].yes, f["ms"].num, wall - f["ago"].num)
     }
-    return Circle(answer["code"].str, answer["owner"].yes, all, devices = answer["devices"].num.toInt(), cut = answer["cut"].num, file = answer["file"].num)
+    return Circle(answer["code"].str, answer["owner"].yes, all, devices = answer["devices"].num.toInt(), cut = answer["cut"].num, file = answer["file"].num, todo = answer["todo"].yes, there = there(answer["row"], clock))
 }
 /** The cuts in an answer, as far as they are ones. */
 fun cutsIn(answer: JsonElement): Map<String, List<Cut>> = (answer["cuts"] as? JsonObject).orEmpty().filterKeys { isOf(it, "track") }.mapValues { (_, all) -> all.list.map { Cut(it[0].num, it[1].num) }.filter { it.from in 0 until it.to } }

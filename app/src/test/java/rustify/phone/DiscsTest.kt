@@ -24,4 +24,10 @@ class DiscsTest {
         assertEquals("dca", all.joinToString("") { it.uri }); assertTrue(inOrder(list, null).isEmpty())
         assertEquals(listOf("a", "d", null, "d", null), listOf(besides(all, "c", false, 1), besides(all, "c", false, -1), besides(all, "a", false, 1), besides(all, "a", true, 1), besides(all, "b", true, 1)).map { it?.uri })
     }
+
+    @Test fun `behind the lyrics a white cover becomes dark and its corners clear`() {
+        val white = IntArray(SIDE * SIDE) { -1 }; val black = IntArray(SIDE * SIDE) { 255 shl 24 }; val middle = SIDE / 2 * SIDE + SIDE / 2
+        assertEquals(listOf(0xff3e3e3e.toInt(), 0), soften(white, false).let { listOf(it[middle], it[0] ushr 24) })
+        assertEquals(0xffcdcdcd.toInt(), soften(black, true)[middle]) // dark words stand on it
+    }
 }

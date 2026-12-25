@@ -34,7 +34,7 @@ P = {"line": list(range(0, 12)), "at": 7, "ms": 9000, "since": time.time(), "pla
 DEVICES = {"ph": ("V2329A", "Smartphone"), "pc": ("Rustify", "Computer")}
 def device(d): return {"id": d, "name": DEVICES[d][0], "type": DEVICES[d][1], "is_active": P["on"] == d}
 saved, limit = {song(n)["uri"] for n in range(0, 120, 2)}, False
-def number(uri): return int(uri.split(":")[-1])
+def number(uri): n = uri.split(":")[-1]; return int(n) if n.isdigit() else 0
 def now():
     with lock:
         ms = P["ms"] + ((time.time() - P["since"]) * 1000 if P["playing"] else 0)

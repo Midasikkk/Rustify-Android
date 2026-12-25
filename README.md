@@ -22,7 +22,7 @@ The phone version of [Rustify](https://github.com/Midasikkk/Rustify), a light Sp
 - Songs you already have are marked, even in another version (slowed, sped up, remix)
 - Mixes made for you every day and artists you may like
 - Friends: see at once what each other plays. Off until you turn them on
-- One code connects the phone to [Rustify on the computer](https://github.com/Midasikkk/Rustify): friends, skipped parts and the titles of your own files are shared, and your own file that plays on the phone is shown in Discord
+- One code connects the phone to [Rustify on the computer](https://github.com/Midasikkk/Rustify): friends, skipped parts, the queue and your own files are shared. A file that you add on one device appears on the other by itself, and your own file that plays on the phone is shown in Discord. The files go through the friends' server: up to 50 MB each, deleted there as soon as the other device has them, or after a week
 - Seven themes, and your own: pick the colours or open a theme file from the computer
 - English and Russian
 

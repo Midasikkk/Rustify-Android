@@ -26,4 +26,15 @@ class FriendsTest {
         val sent = Json.parseToJsonElement(songFor(Now(song, true, 1000, 0), 500)["track"].str).jsonObject.keys
         assertEquals("the computer reads it", setOf("uri", "name", "artists", "album", "cover", "cover_large", "ms", "explicit", "local", "playable", "added_by", "added_at", "released"), sent)
     }
+
+    @Test fun `the order of the computer is taken as it is`() {
+        fun row(vararg more: Pair<String, JsonElement>) = JsonObject(mapOf("song" to json.encodeToJsonElement(Track.serializer(), song), "playing" to JsonPrimitive(true), "ms" to JsonPrimitive(5000), "ago" to JsonPrimitive(700), "at" to JsonPrimitive(9), "repeat" to JsonPrimitive("All")) + more)
+        val file = json.encodeToJsonElement(Track.serializer(), song.copy(uri = "rustify:there:" + "ab".repeat(16), local = true)); val bad = json.encodeToJsonElement(Track.serializer(), song.copy(uri = "file:///C:/x"))
+        val t = there(row("next" to JsonArray(listOf(file, bad))), 60_000)!!
+        assertEquals(listOf(9L, 5700L, 60_000L), listOf(t.stamp, t.now.ms, t.now.at)); assertEquals(Repeat.All, t.now.repeat)
+        assertEquals("a file is known by its name, the rest is left out", listOf("spotify:track:1a", "rustify:there:" + "ab".repeat(16)), t.all.map { it.uri }); assertTrue(t.next[0].local)
+        fun named(name: String) = json.encodeToJsonElement(Track.serializer(), song.copy(uri = "spotify:track:2$name"))
+        assertEquals("the way back is known too", listOf("spotify:track:2a", "spotify:track:2b", "spotify:track:1a"), there(row("prev" to JsonArray(listOf(named("b"), named("a")))), 0)!!.all.map { it.uri })
+        assertNull(there(JsonNull, 0)); assertNull(there(row("song" to bad), 0))
+    }
 }

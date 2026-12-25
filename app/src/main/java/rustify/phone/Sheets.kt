@@ -146,7 +146,7 @@ import kotlin.math.*
     val queue = core.queue
     if (queue == null) Box(Modifier.fillMaxWidth().padding(36.dp), Alignment.Center) { if (core.loading["queue"] == true) Waits() else Words(tr("Spotify не показал очередь", "Spotify didn't show the queue"), 14, color = paint.sub) }
     else if (queue.isEmpty()) Words(tr("Очередь пуста", "The queue is empty"), 15, Modifier.padding(20.dp), paint.sub)
-    else LazyColumn { items(queue.size, { "$it ${queue[it].uri}" }) { n -> Song(core, queue[n], false) { core.play(queue[n], null, queue) } } }
+    else LazyColumn { items(queue.size, { "$it ${queue[it].uri}" }) { n -> Song(core, queue[n], false) { core.playQueued(queue[n]) } } }
 }
 fun iconOf(d: Device) = when (d.kind) { "Computer" -> Icons.computer; "Smartphone", "Tablet" -> Icons.phone; else -> Icons.speaker }
 @Composable private fun DeviceSheet(core: Core) {
@@ -171,7 +171,7 @@ fun iconOf(d: Device) = when (d.kind) { "Computer" -> Icons.computer; "Smartphon
     var waits by remember { mutableStateOf(false) }
     val join = { if (words.isNotBlank() && !waits) { waits = true; core.join(words) { waits = false; if (it) core.sheet = null } } }
     Words(tr("Подключить к компьютеру", "Connect to the computer"), 19, Modifier.padding(20.dp, 2.dp), weight = FontWeight.Bold)
-    Words(tr("Открой Rustify на компьютере: профиль → «Rustify на телефоне» → «Подключить» и впиши код, который там появится. Друзья, вырезанные куски и названия своих файлов станут общими.", "Open Rustify on the computer: profile → “Rustify on the phone” → “Connect”, and enter the code that appears there. Friends, cuts and the names of your own files will be shared."), 14, Modifier.padding(20.dp, 6.dp), paint.sub, lines = 5)
+    Words(tr("Открой Rustify на компьютере: профиль → «Rustify на телефоне» → «Подключить» и впиши код, который там появится. Друзья, вырезанные куски, очередь и свои файлы станут общими: файлы до 50 МБ передаются через сервер и сразу после этого там удаляются.", "Open Rustify on the computer: profile → “Rustify on the phone” → “Connect”, and enter the code that appears there. Friends, cuts, the queue and your own files will be shared: files of up to 50 MB go through the server and are deleted there right after."), 14, Modifier.padding(20.dp, 6.dp), paint.sub, lines = 5)
     Field(words, { words = it.uppercase() }, "K7M2-9QXP", Modifier.padding(20.dp, 6.dp).fillMaxWidth(), eager = true, done = join)
     Pill(if (waits) tr("Подключаю…", "Connecting…") else tr("Подключить", "Connect"), Modifier.padding(20.dp, 8.dp).fillMaxWidth(), true, run = join)
 }

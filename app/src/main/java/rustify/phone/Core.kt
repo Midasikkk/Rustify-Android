@@ -350,13 +350,50 @@ class Core(private val context: Context, private val places: Places, private val
     private fun isHere(d: Device, playing: Boolean) = d.name.isEmpty() || d.kind in listOf("Smartphone", "Tablet") && (!playing || d.name.lowercase() in names || audio.isMusicActive)
     /** Asks Spotify's site what plays and where: the app on this phone tells nothing of other devices. */
     private suspend fun glance() {
-        if (!signedIn || onDisk && now.playing || expected != null) return
+        if (!signedIn || onDisk && now.playing || expected != null && away == null) return
+        val there = there
+        if (there != null && away != null) return heard(there.now, true) // it tells by itself
         val answer = try { io { api.player(clock()) } } catch (_: ApiError) { return }
-        if (onDisk && now.playing || expected != null) return // meanwhile something was started here
+        if (onDisk && now.playing || expected != null && away == null) return // meanwhile something was started here
         val old = away
-        away = answer?.second?.takeIf { !isHere(it, answer.first.playing) }
-        if (answer != null && (away != null || !remote.connected)) heard(answer.first, true)
+        away = answer?.second?.takeIf { !isHere(it, answer.first.playing) } ?: there?.takeIf { it.now.playing }?.let { Device("", "Rustify", "Computer", true) } // a file there: Spotify knows nothing of it
+        if (there != null && away != null) heard(there.now, true)
+        else if (answer != null && (away != null || !remote.connected)) heard(answer.first, true)
         else if (old != null && remote.connected) remote.refresh()
+    }
+
+    /** What Rustify on the computer has told, as long as it surely still holds. Then its order counts, not the one of Spotify. */
+    private val there: There? get() = circle.there?.takeIf { t ->
+        t.stamp != gone && !onDisk && clock() - t.now.at < (if (t.now.playing) (t.now.track!!.ms - t.now.ms).coerceAtLeast(0) + 10_000 else 600_000) && !(away == null && now.playing && audio.isMusicActive)
+    }
+    private var gone = 0L
+    private var seen = 0L
+    private fun thereCame() {
+        val new = circle.there
+        if (new?.stamp == seen || new == null && seen == 0L) return
+        seen = new?.stamp ?: 0
+        if (new == null || there == null || away == null) { scope.launch { glance() }; return }
+        val same = new.now.track?.uri == now.track?.uri
+        heard(new.now, true)
+        if (same && now.track?.uri == new.now.track?.uri) { beside(1); beside(-1); if (sheet == Sheet.Queue) loadQueue() }
+    }
+    private val orders = kotlinx.coroutines.sync.Mutex()
+    /** Asks the computer itself, one wish after the other; if it does not hear, then over Spotify. */
+    private fun order(otherwise: suspend () -> Unit, wish: JsonObjectBuilder.() -> Unit) {
+        val stamp = circle.there?.stamp ?: 0
+        val body = buildJsonObject { put("key", secrets.friend); put("name", me.name); put("cover", me.cover); putJsonObject("do", wish) }.toString()
+        scope.launch {
+            orders.lock()
+            val done = try { runCatching { io { http.newCall(Request.Builder().url(places.friends).post(body.toRequestBody("application/json".toMediaType())).build()).execute().use { it.code == 200 && Json.parseToJsonElement(it.body.string())["done"].yes } } }.getOrDefault(false) } finally { orders.unlock() }
+            if (!done) { Log.i("rustify", "the computer does not hear"); gone = stamp; ask { otherwise() } }
+        }
+    }
+    private fun overSpotify(method: String, path: String): suspend () -> Unit = { io { api.steer(method, path) }; for (wait in listOf(700L, 1800L)) { delay(wait); glance() } }
+    /** Another song there: exactly the one that is shown here, however often it is pressed. */
+    private fun stepThere(by: Int) {
+        val to = discs[place + by]?.uri?.takeIf { uri -> there?.all?.any { it.uri == uri } == true }
+        step(by)
+        order(overSpotify("POST", if (by > 0) "next" else "previous")) { if (to != null) put("to", to) else put("skip", by) }
     }
 
     /** The song that was asked for, until it is heard. */
@@ -372,7 +409,7 @@ class Core(private val context: Context, private val places: Places, private val
     /** `site`: Spotify's site has told it, which knows of all devices. */
     private fun heard(new: Now, site: Boolean) {
         if (away != null && !site) {
-            if (new.playing && audio.isMusicActive) away = null // it was started on this phone
+            if (new.playing && audio.isMusicActive) { away = null; gone = circle.there?.stamp ?: 0 } // it was started on this phone
             else if (!new.playing && new.track?.uri != now.track?.uri) return // what lies in the app here since its last song
         }
         // while an own file plays Spotify is silent; when it is heard again somebody has started it there
@@ -401,6 +438,7 @@ class Core(private val context: Context, private val places: Places, private val
     /** The songs in Spotify's order, or none if that is not known. */
     private fun sequence(): List<Track> {
         if (onDisk) return row.filter(::can)
+        there?.let { return it.all }
         val uri = listUri(now.context); val list = lists[uri]
         if (list == null || isShownOtherwise(uri)) return line
         return inOrder(list, numbers[uri]?.takeIf { it.snapshot == list.snapshot }?.at).filter { it.playable && !it.local }
@@ -420,13 +458,14 @@ class Core(private val context: Context, private val places: Places, private val
     /** Sets the song on one side of the one that plays. An unknown one before it stays the one that was heard before. */
     private fun beside(side: Int, keep: Boolean = false) {
         val track = now.track ?: return
-        val new = if (!onDisk && (now.shuffle || queued && side > 0)) null else besides(sequence(), track.uri, now.repeat == Repeat.All, side)
+        val there = there
+        val new = if (!onDisk && there == null && (now.shuffle || queued && side > 0)) null else besides(sequence(), track.uri, there == null && now.repeat == Repeat.All, side)
         if (new != null) discs[place + side] = new else if (side > 0 && !keep) discs.remove(place + 1)
     }
     /** Where the order is not known, Spotify is asked what comes next, but only while the player is looked at. */
     fun askNext() {
         val uri = now.track?.uri ?: return
-        if (onDisk || !playerOpen || !visible || discs[place + 1] != null) return
+        if (onDisk || there != null || !playerOpen || !visible || discs[place + 1] != null) return
         ask(quiet = true) {
             val next = io { api.queue() }.firstOrNull() ?: return@ask
             if (now.track?.uri == uri && next.uri != uri) discs[place + 1] = next
@@ -483,7 +522,7 @@ class Core(private val context: Context, private val places: Places, private val
 
     private fun set(new: Now) { now = new; followed() }
     /** Does it on the phone's Spotify, or where the music plays if that cannot be reached. */
-    private fun steer(near: Remote.() -> Unit, method: String, path: String) { if (onDisk) return; if (away != null) ask { io { api.steer(method, path) }; delay(700); glance() } else if (remote.connected) remote.near() else ask { if (reach()) remote.near() else io { api.steer(method, path) } } }
+    private fun steer(near: Remote.() -> Unit, method: String, path: String) { if (onDisk) return; if (away != null) ask { overSpotify(method, path)() } else if (remote.connected) remote.near() else ask { if (reach()) remote.near() else io { api.steer(method, path) } } }
 
     private var waking: Job? = null
     private var sounds = CompletableDeferred<Boolean>()
@@ -495,6 +534,7 @@ class Core(private val context: Context, private val places: Places, private val
         waking?.cancel()
         set(now.copy(playing = playing, ms = at, at = clock()))
         if (onDisk) { diskAt = clock(); return if (!playing) sound.pause() else if (sound.loaded) sound.resume() else playFile(now.track!!, now.context, at) }
+        if (there != null) return order(overSpotify("PUT", if (playing) "play" else "pause")) { put("play", playing) }
         if (!playing) return steer({ pause() }, "PUT", "pause")
         val (track, context) = now.track!! to now.context
         waking = ask {
@@ -506,11 +546,11 @@ class Core(private val context: Context, private val places: Places, private val
             start(track, context, if (listUri(context) in lists) row(context, track) else -1) { device -> if (canStart(listUri(context))) api.play(context, track.uri, device) else api.playTracks(listOf(track.uri), device) }
         }
     }
-    fun next() { if (onDisk) return stepFile(1); step(1); steer({ next() }, "POST", "next") }
+    fun next() { if (onDisk) return stepFile(1); if (there != null) return stepThere(1); step(1); steer({ next() }, "POST", "next") }
     fun previous() { if (now.position(clock()) > 3000) seek(0) else before() }
     /** The song before this one, however far this one is. */
-    fun before() { if (onDisk) return stepFile(-1); val far = now.position(clock()) > 2500; step(-1); steer({ if (far) seek(0); previous() }, "POST", "previous") } // from the middle of a song Spotify may only go to its beginning
-    fun seek(ms: Long, before: Long? = ms) { heardAt = before; set(now.copy(ms = ms, at = clock())); if (onDisk) sound.seek(ms); steer({ seek(ms) }, "PUT", "seek?position_ms=$ms") }
+    fun before() { if (onDisk) return stepFile(-1); if (there != null) return stepThere(-1); val far = now.position(clock()) > 2500; step(-1); steer({ if (far) seek(0); previous() }, "POST", "previous") } // from the middle of a song Spotify may only go to its beginning
+    fun seek(ms: Long, before: Long? = ms) { heardAt = before; set(now.copy(ms = ms, at = clock())); if (onDisk) sound.seek(ms); if (there != null) return order(overSpotify("PUT", "seek?position_ms=$ms")) { put("ms", ms) }; steer({ seek(ms) }, "PUT", "seek?position_ms=$ms") }
     fun shuffle() { val on = !now.shuffle; now = now.copy(shuffle = on); if (onDisk) { if (on) mixRow() else row = plain; beside(-1) }; beside(1); askNext(); steer({ shuffle(on) }, "PUT", "shuffle?state=$on") }
     fun repeat() { val to = Repeat.entries[(now.repeat.ordinal + 1) % 3]; now = now.copy(repeat = to); steer({ repeat(to) }, "PUT", "repeat?state=" + when (to) { Repeat.Off -> "off"; Repeat.All -> "context"; Repeat.One -> "track" }) }
     fun addToQueue(track: Track) { if (onDisk || track.local) return queueFiles(listOf(track)); queued = true; discs.remove(place + 1); steer({ queue(track.uri) }, "POST", "queue?uri=${encode(track.uri)}"); say(tr("Добавлено в очередь", "Added to queue")) }
@@ -651,11 +691,31 @@ class Core(private val context: Context, private val places: Places, private val
         files = new; scope.launch { io { store.keep("files", Files.serializer(), new) } }
         lists.keys.toList().forEach { uri -> lists[uri] = if (uri == MINE) new.list else new.dress(lists.getValue(uri)) }
         now.track?.takeIf { it.local }?.let { t -> val track = new.dress(t); if (track != t) { now = now.copy(track = track); discs[place] = track } }
+        carry()
+    }
+    init { scope.launch { io { tidySongs(context, files) } } }
+    private var carrying = false
+    /** What was added here goes to the user's other devices, and what was added there comes here. */
+    private fun carry() {
+        if (carrying || circle.devices == 0 || secrets.friend.isEmpty()) return
+        if (files.sent != null && !circle.todo && files.untold().let { it.first.isEmpty() && it.second.isEmpty() }) return
+        carrying = true; circle = circle.copy(todo = false)
+        val carrier = Carrier(context, http.newBuilder().callTimeout(2, TimeUnit.MINUTES).readTimeout(1, TimeUnit.MINUTES).writeTimeout(1, TimeUnit.MINUTES).build(), places.friends, secrets.friend, me); val old = files
+        scope.launch {
+            val done = io { carrier.go(old) }
+            carrying = false
+            if (done == null || circle.devices == 0) return@launch // the next news tries it again
+            val new = done.came.filter { n -> files.songs.none { it.id == n.id } }
+            if (new.isNotEmpty()) say(if (new.size == 1) tr("С другого устройства пришёл трек: ", "A song came from your other device: ") + new[0].track.name else tr("С другого устройства пришло: ", "Came from your other device: ") + many(new.size, "трек", "трека", "треков", "song", "songs"))
+            if (done.more) circle = circle.copy(todo = true)
+            keep(files.copy(songs = files.songs + new, sent = done.sent)) // and tells the server that they are here
+        }
     }
     private fun forgetFiles(uris: Set<String>) {
         val old = files
         keep(old.copy(songs = old.songs.filter { it.track.uri !in uris }))
-        say(tr("Убрано из списка, сами файлы на месте", "Removed from the list, the files stay where they are")) { hush(); keep(files.copy(songs = old.songs + files.songs.filter { n -> old.songs.none { it.id == n.id } })) }
+        val ours = old.songs.any { it.track.uri in uris && it.file.startsWith("file:") } // came from the computer: it lies only in Rustify and goes with the next start
+        say(if (ours) tr("Убрано с этого телефона", "Removed from this phone") else tr("Убрано из списка, сами файлы на месте", "Removed from the list, the files stay where they are")) { hush(); keep(files.copy(songs = old.songs + files.songs.filter { n -> old.songs.none { it.id == n.id } })) }
     }
     /** The names and covers that the user has given to files on the computer. */
     private var dressing = false
@@ -861,9 +921,17 @@ class Core(private val context: Context, private val places: Places, private val
 
     /** `from` is the list in which the song was touched. */
     fun menu(track: Track, from: String? = null) { sheet = Sheet.Song(track, from); if (from != null && from != LIKED && ":playlist:" in from && !isShownOtherwise(from) && from !in lists) loadList(from); if (track.uri !in saved && track.uri.startsWith("spotify:track:")) ask(quiet = true) { saved[track.uri] = io { api.isSaved(track.uri) } } }
-    fun loadQueue() { sheet = Sheet.Queue; if (onDisk) { queue = row.filter(::can).let { all -> all.drop(all.indexOfFirst { it.uri == now.track?.uri } + 1) }; return }; ask("queue") { queue = io { api.queue() } } }
+    fun loadQueue() { sheet = Sheet.Queue; if (onDisk) { queue = row.filter(::can).let { all -> all.drop(all.indexOfFirst { it.uri == now.track?.uri } + 1) }; return }; there?.let { t -> queue = t.all.drop(t.all.indexOfFirst { it.uri == now.track?.uri } + 1); return }; ask("queue") { queue = io { api.queue() } } }
     fun loadDevices() { sheet = Sheet.Devices; devices = null; ask("devices") { devices = io { api.devices() } } }
-    fun moveTo(device: Device) { sheet = null; offDisk(); ask { io { api.moveTo(device.id) }; away = device.takeIf { !isHere(it, false) }; delay(1000); if (remote.connected) remote.refresh(); glance() } }
+    /** A song of the queue: what stands before it is left out. */
+    fun playQueued(track: Track) {
+        if (there == null) return play(track, null, queue ?: return)
+        starting?.cancel(); if (expected == null) passed.clear(); now.track?.let { passed += it.uri }
+        expected = track.uri; expectedAt = clock(); other = null
+        now = now.copy(track = track, ms = 0, at = clock()); entered(); followed()
+        order({ io { api.playTracks(listOf(track.uri), "") } }) { put("to", track.uri) }
+    }
+    fun moveTo(device: Device) { gone = circle.there?.stamp ?: 0; sheet = null; offDisk(); ask { io { api.moveTo(device.id) }; away = device.takeIf { !isHere(it, false) }; delay(1000); if (remote.connected) remote.refresh(); glance() } }
 
     // --- parts of songs that are left out
 
@@ -915,7 +983,7 @@ class Core(private val context: Context, private val places: Places, private val
     fun dropFriend(friend: Friend) = askFriends { put("drop", friend.id) }
     private fun friendsNews() { if (settings.friends) { askFriends { }; watchFriends() } }
     private fun tellFriends() {
-        if (!settings.friends || !settings.shown || me.uri.isEmpty()) return
+        if (!settings.friends || !settings.shown || me.uri.isEmpty() || there != null) return // the computer tells it itself
         val new = Told.news(now, clock(), wall(), told) ?: return
         val old = told
         told = new
@@ -933,7 +1001,7 @@ class Core(private val context: Context, private val places: Places, private val
         share(null)
         askFriends({ put("join", code) }, { if (!before) change(settings.copy(friends = false)); done(false); say(tr("Сервер друзей не отвечает, попробуй чуть позже", "The friends server doesn't answer, try again a little later")) }) { answer ->
             val good = answer["wrong"].str.isEmpty() && circle.devices > 0
-            if (good) { socket?.cancel(); socket = null; watchFriends(); told = null; tellFriends(); say(tr("Готово, друзья, вырезанные куски и названия своих файлов теперь общие с компьютером", "Done, friends, cuts and the names of your own files are shared with the computer now")) }
+            if (good) { socket?.cancel(); socket = null; keep(files.copy(looks = emptyMap(), at = 0, sent = null)); watchFriends(); told = null; tellFriends(); say(tr("Готово, друзья, вырезанные куски, очередь и свои файлы теперь общие с компьютером", "Done, friends, cuts, the queue and your own files are shared with the computer now")) }
             else { if (!before) friends(false); say(tr("Код не подошёл. Нажми «Подключить» на компьютере ещё раз и впиши новый", "The code doesn't fit. Press “Connect” on the computer again and enter the new one")) }
             done(good)
         }
@@ -998,17 +1066,17 @@ class Core(private val context: Context, private val places: Places, private val
         val body = buildJsonObject { put("key", secrets.friend); put("name", me.name); put("cover", me.cover); more() }.toString()
         scope.launch {
             val answer = runCatching { io { http.newCall(Request.Builder().url(places.friends).post(body.toRequestBody("application/json".toMediaType())).build()).execute().use { if (it.code == 200) Json.parseToJsonElement(it.body.string()) else null } } }.getOrNull()
-            if (answer == null) { circle = circle.copy(lost = true); failed() } else if (settings.friends) { circle = circle(answer, wall()); then(answer); told() } else failed()
+            if (answer == null) { circle = circle.copy(lost = true); failed() } else if (settings.friends) { circle = circle(answer, wall(), clock()); then(answer); told() } else failed()
         }
     }
     /** The server has told how things are. */
-    private fun told() { if (circle.devices == 0) { if (shared != null) share(null); if (files.at > 0) keep(files.copy(looks = emptyMap(), at = 0)) } else { syncCuts(); syncLooks() } }
+    private fun told() { if (circle.devices == 0) { if (shared != null) share(null); if (files.at > 0 || files.sent != null) keep(files.copy(looks = emptyMap(), at = 0, sent = null)) } else { syncCuts(); syncLooks(); carry() }; thereCame() }
     /** The friends' songs come by themselves while the program is seen. */
     private fun watchFriends() {
         if (socket != null || !settings.friends || !visible || secrets.friend.isEmpty()) return
         val line = http.newBuilder().callTimeout(0, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS).pingInterval(45, TimeUnit.SECONDS).build()
         socket = line.newWebSocket(Request.Builder().url(places.friends).header("rustify-key", secrets.friend).build(), object : WebSocketListener() {
-            override fun onMessage(webSocket: WebSocket, text: String) { runCatching { Json.parseToJsonElement(text) }.getOrNull()?.let { scope.launch { if (socket == webSocket && settings.friends) { circle = circle(it, wall()); told() } } } }
+            override fun onMessage(webSocket: WebSocket, text: String) { runCatching { Json.parseToJsonElement(text) }.getOrNull()?.let { scope.launch { if (socket == webSocket && settings.friends) { circle = circle(it, wall(), clock()); told() } } } }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = again(webSocket)
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = again(webSocket)
             private fun again(webSocket: WebSocket) { scope.launch { if (socket == webSocket) { delay(10_000); if (socket == webSocket) { socket = null; watchFriends() } } } }
