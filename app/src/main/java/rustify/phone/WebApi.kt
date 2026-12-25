@@ -144,8 +144,9 @@ class WebApi(private val http: OkHttpClient, private val at: Places, private var
         fun <T> part(old: T, run: () -> T): T = try { run() } catch (e: ApiError) { android.util.Log.i("rustify", "home: ${e.message}"); whole = false; old }
         val (tracks, heard) = part(old.recent to old.heard) { recent(known) }
         val albums = part(old.albums) { get("/me/albums?limit=20")["items"].list.map { card(it["album"]!!) } }
-        val tops = part(Tops(old.artists, old.top)) { tops(0) }
-        return old.copy(heard = heard, recent = tracks, artists = tops.artists.take(12), albums = albums, top = tops.tracks.take(10)).keepMixes(heard) to whole
+        val artists = part(old.artists) { get("/me/top/artists?time_range=short_term&limit=12")["items"].list.map(::card) }
+        val top = part(old.top) { get("/me/top/tracks?time_range=short_term&limit=10")["items"].list.map(::track) }
+        return old.copy(heard = heard, recent = tracks, artists = artists, albums = albums, top = top).keepMixes(heard) to whole
     }
     private fun <T> attempt(old: T, run: () -> T): T = try { run() } catch (_: ApiError) { old }
 

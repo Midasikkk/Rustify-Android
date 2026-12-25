@@ -234,7 +234,7 @@ class Core(private val context: Context, private val places: Places, private val
     private fun loadShelves() { if (old("shelves", 300_000)) ask("shelves", quiet = true) {
         val (known, last) = cards to shelves
         val (new, whole) = io { api.shelves(known, last).also { store.keep("shelves", Shelves.serializer(), it.first) } }
-        shelves = new
+        shelves = new.keepMixes(shelves.mixes) // some may have come meanwhile
         // what Spotify has not told is asked again soon, later and later
         if (whole) missed = 0 else scope.launch { delay(5000L shl missed.coerceAtMost(6)); missed++; asked.remove("shelves"); if (visible && pages.last() == Page.Home) loadShelves() }
         freshen()
@@ -380,6 +380,7 @@ class Core(private val context: Context, private val places: Places, private val
         val new = circle.there
         if (new?.stamp == seen || new == null && seen == 0L) return
         seen = new?.stamp ?: 0
+        if (new != null) { val with = shelves.keepMixes(new.mixes); if (with != shelves) { shelves = with; scope.launch { io { store.keep("shelves", Shelves.serializer(), with) } } } }
         if (new != null && new.now.playing && onDisk && now.playing && clock() - diskAt > 4000) { offDisk(); now = now.copy(playing = false) } // something was started there: only one of them plays
         if (new == null || there == null || away == null) { scope.launch { glance() }; return }
         val same = new.now.track?.uri == now.track?.uri

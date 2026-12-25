@@ -35,6 +35,12 @@ class FriendsTest {
         assertEquals("a file is known by its name, the rest is left out", listOf("spotify:track:1a", "rustify:there:" + "ab".repeat(16)), t.all.map { it.uri }); assertTrue(t.next[0].local)
         fun named(name: String) = json.encodeToJsonElement(Track.serializer(), song.copy(uri = "spotify:track:2$name"))
         assertEquals("the way back is known too", listOf("spotify:track:2a", "spotify:track:2b", "spotify:track:1a"), there(row("prev" to JsonArray(listOf(named("b"), named("a")))), 0)!!.all.map { it.uri })
+        fun mix(uri: String, cover: String) = buildJsonObject { put("uri", uri); put("name", "Daily Mix 1"); put("cover", cover) }
+        val daily = "spotify:playlist:37i9dQZF1E36GRl2w8GB17"
+        val mixes = there(row("mixes" to JsonArray(listOf(mix(daily, "https://pickasso.spotifycdn.com/1"), mix("$daily/../x", ""), mix("spotify:playlist:1a", ""), mix("spotify:playlist:37i9dQZEVXa", "https://trap.net/1")))), 0)!!.mixes
+        assertEquals("only Spotify's mixes and its pictures", listOf(daily to "https://pickasso.spotifycdn.com/1", "spotify:playlist:37i9dQZEVXa" to ""), mixes.map { it.uri to it.cover })
+        assertEquals("they stand on the home page once", 2, Shelves().keepMixes(mixes).keepMixes(mixes).mixes.size)
+        assertEquals("an older computer tells none", emptyList<Card>(), there(row(), 0)!!.mixes)
         assertNull(there(JsonNull, 0)); assertNull(there(row("song" to bad), 0))
     }
 }

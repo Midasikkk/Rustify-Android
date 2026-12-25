@@ -107,7 +107,8 @@ private fun LazyListScope.shelf(core: Core, name: String, cards: List<Card>) { i
         } } } }
         if (core.settings.friends && core.circle.all.any { it.track != null }) item("friends", "friends") { FriendsShelf(core) }
         shelf(core, tr("Недавно слушали", "Recently played"), s.heard)
-        shelf(core, tr("Для тебя", "Made for you"), if (s.artists.isEmpty()) s.mixes else listOf(Card(NEW, tr("Открытия дня", "Discoveries of the day"))) + s.mixes + s.artists.take(6).map { Card(MIX + it.uri.substringAfterLast(':'), tr("Микс: ${it.name}", "${it.name} Mix"), cover = it.cover) })
+        shelf(core, tr("Для тебя", "Made for you"), if (s.artists.isEmpty()) emptyList() else listOf(Card(NEW, tr("Открытия дня", "Discoveries of the day"))) + s.artists.take(6).map { Card(MIX + it.uri.substringAfterLast(':'), tr("Микс: ${it.name}", "${it.name} Mix"), cover = it.cover) })
+        shelf(core, tr("Миксы Spotify", "Spotify mixes"), s.mixes)
         shelf(core, tr("Тебе может понравиться", "You may like"), s.fresh)
         shelf(core, tr("Твои исполнители", "Your artists"), s.artists)
         if (s.top.isNotEmpty()) { item("toph", "head") { Head(tr("Чаще всего за месяц", "On repeat this month")) }; songs(core, "top", s.top.take(5), have) }

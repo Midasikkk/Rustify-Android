@@ -13,8 +13,8 @@ data class Friend(val id: String, val name: String, val cover: String, val track
     val since get() = if (playing) end else at
 }
 @Immutable data class Circle(val code: String = "", val owner: Boolean = false, val all: List<Friend> = emptyList(), val lost: Boolean = false, val devices: Int = 0, val cut: Long = 0, val file: Long = 0, val todo: Boolean = false, val there: There? = null)
-/** What Rustify on the computer plays, and what stands beside it there: in [before] the nearest comes first. [stamp]: the number of this message. */
-@Immutable data class There(val stamp: Long, val now: Now, val before: List<Track>, val next: List<Track>) {
+/** What Rustify on the computer plays, and what stands beside it there: in [before] the nearest comes first. [stamp]: the number of this message; [mixes]: the ones of Spotify that are known there. */
+@Immutable data class There(val stamp: Long, val now: Now, val before: List<Track>, val next: List<Track>, val mixes: List<Card> = emptyList()) {
     val all get() = before.asReversed() + listOfNotNull(now.track) + next
 }
 
@@ -55,7 +55,8 @@ fun there(row: JsonElement?, clock: Long): There? {
     val track = song(row["song"]) ?: return null
     val playing = row["playing"].yes; val ms = row["ms"].num
     val now = Now(track, playing, if (playing) ms + row["ago"].num else ms, clock, row["shuffle"].yes, Repeat.entries.find { it.name == row["repeat"].str } ?: Repeat.Off, row["context"].str)
-    return There(row["at"].num, now, row["prev"].list.mapNotNull(::song), row["next"].list.mapNotNull(::song))
+    return There(row["at"].num, now, row["prev"].list.mapNotNull(::song), row["next"].list.mapNotNull(::song),
+        row["mixes"].list.take(24).map { Card(it["uri"].str, it["name"].str.take(300), cover = it["cover"].str.takeIf(::isPicture) ?: "") }.filter { isOf(it.uri, "playlist") && isMade(it.uri) })
 }
 
 fun circle(answer: JsonElement, wall: Long, clock: Long = 0): Circle {
