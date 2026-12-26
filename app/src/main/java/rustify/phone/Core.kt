@@ -355,11 +355,20 @@ class Core(private val context: Context, private val places: Places, private val
             scope.launch { io { store.keep(store.named("rows", uri), Rows.serializer(), new) } }
         }
     }
+    /** What waits for a list: a second wish for it while it loads must not be lost. */
+    private val awaited = Awaited<Tracks>()
+    /** Counts what was wished to be played: of the lists that are still on their way only the last one asked for plays. */
+    private var wish = 0
+    /** The list whose ▶ was pressed before it was there. */
+    private var pressed = ""
     private fun loadList(uri: String, then: ((Tracks) -> Unit)? = null) {
         if (uri == MINE) { val list = files.list; lists[MINE] = list; then?.invoke(list); return }
         used.remove(uri); used.addLast(uri)
         while (used.size > 8) lists.remove(used.removeFirst()) // the memory of the phone is not for lists that nobody looks at
+        if (then != null) awaited.add(uri, then)
         ask(uri, quiet = uri in lists) {
+          var there = false
+          try {
             val file = store.named("lists", uri)
             val kept = lists[uri] ?: io { store.read(file, Tracks.serializer()) }
             if (uri !in numbers) io { store.read(store.named("rows", uri), Rows.serializer()) }?.let { numbers[uri] = it }
@@ -370,7 +379,8 @@ class Core(private val context: Context, private val places: Places, private val
             if (uri == LIKED) { liked = list.tracks.mapTo(HashSet()) { it.uri }; likedAt = clock() }
             if (list.tracks !== kept?.tracks) changed(uri)
             number(uri)
-            then?.invoke(list)
+            there = true; awaited.came(uri, list)
+          } finally { if (!there) awaited.failed(uri) }
         }
     }
     private var look: Job? = null
@@ -541,6 +551,8 @@ class Core(private val context: Context, private val places: Places, private val
         if (!site && now.playing && !new.playing && away == null) scope.launch { delay(800); if (!now.playing) glance() } // perhaps it goes on elsewhere
         // the list is over and Spotify has stopped by itself
         val over = if (!site && away == null && ranOut(now, new, clock())) mixAfter() else null
+        // a pause from outside takes back the mix that is still being made
+        if (now.playing && !new.playing && !ranOut(now, new, clock())) mixWanted = null
         val order = now.shuffle to now.repeat; val context = now.context
         // a song from a list is known better than the player tells it; while songs flow into each other it leaves the last seconds out of the length
         now = if (same) new.copy(track = now.track!!.copy(ms = maxOf(new.track!!.ms, now.track!!.ms), coverLarge = now.track!!.coverLarge.ifEmpty { new.track.coverLarge })) else new.copy(track = new.track?.let { t -> t.copy(ms = maxOf(t.ms, discs.values.find { it.uri == t.uri }?.ms ?: 0)) })
@@ -767,7 +779,8 @@ class Core(private val context: Context, private val places: Places, private val
         val list = lists[uri]
         if (list == null || list.tracks.isEmpty() || isShownOtherwise(uri) && list.snapshot != day(wall()) && uri.startsWith(MIX)) {
             if (uri.startsWith(MIX)) say(tr("Собираю микс", "Making the mix"))
-            return loadList(uri) { if (it.tracks.isEmpty()) say(tr("Здесь пока нечего играть", "Nothing to play here yet")) else playList(uri, shuffle) }
+            val mine = ++wish; pressed = uri
+            return loadList(uri) { when { wish != mine -> {}; it.tracks.isEmpty() -> say(tr("Здесь пока нечего играть", "Nothing to play here yet")); else -> playList(uri, shuffle) } }
         }
         val rows = view(list, settings.orders[uri] ?: ownOrder(uri), "", ::playsOf).filter(::can)
         if (rows.isEmpty()) return say(tr("Здесь пока нечего играть", "Nothing to play here yet"))
@@ -788,7 +801,7 @@ class Core(private val context: Context, private val places: Places, private val
     private var starting: Job? = null
     /** `row` is the number of the song in its list, as the Spotify app counts, or -1. `ms`: it does not begin at its beginning. */
     private fun start(track: Track, context: String, row: Int, order: () -> Unit = {}, ms: Long = 0, run: (String) -> Unit) {
-        offDisk(); starting?.cancel(); waking?.cancel()
+        offDisk(); starting?.cancel(); waking?.cancel(); wish++; pressed = ""
         val elsewhere = now.playing; val before = now.track?.uri; other = null
         expected = track.uri; expectedAt = clock(); passed.clear()
         now = now.copy(track = track, playing = true, ms = ms, at = clock(), context = context)
@@ -840,6 +853,7 @@ class Core(private val context: Context, private val places: Places, private val
     private fun mixRow() { val first = now.track ?: return; if (plain.isEmpty()) plain = row; later = 0; row = listOf(first) + row.filter { it.uri != first.uri }.shuffled() }
     private fun playFile(track: Track, list: String, ms: Long = 0) {
         val file = files.of(track) ?: return
+        wish++; pressed = ""
         starting?.cancel(); waking?.cancel(); expected = null; passed.clear(); other = null
         if (!onDisk && remote.connected && away == null) remote.pause() else if (!onDisk && now.playing) ask(quiet = true) { io { api.steer("PUT", "pause") } }
         val same = now.track?.uri == track.uri && ms > 0
@@ -1310,9 +1324,12 @@ class Core(private val context: Context, private val places: Places, private val
     /** The mix that is being made to be played. */
     private var mixWanted: String? = null
     private fun listOver(mix: String) {
-        val last = expectedAt; mixWanted = mix
+        if (loading[pressed] == true) return // the user has asked for something else that is still on its way
+        val mine = wish; mixWanted = mix
+        val list = lists[mix]
+        if (list != null && list.tracks.isNotEmpty() && list.snapshot == day(wall())) return playList(mix)
         // a mix that is still being made must not take the music back: after a pause, or when something else was started
-        if (lists[mix]?.tracks.isNullOrEmpty()) loadList(mix) { if (mixWanted == mix && expectedAt == last && away == null && it.tracks.isNotEmpty()) playList(mix) } else playList(mix)
+        loadList(mix) { if (mine == wish && mixWanted == mix && away == null && it.tracks.isNotEmpty()) playList(mix) }
     }
 
     // --- what was listened to on this phone
