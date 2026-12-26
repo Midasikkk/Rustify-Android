@@ -69,7 +69,7 @@ import kotlin.math.*
 
 @Composable private fun SongSheet(core: Core, track: Track, from: String?) {
     fun then(run: () -> Unit): () -> Unit = { core.sheet = null; run() }
-    Row(Modifier.padding(20.dp, 4.dp, 20.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) { Cover(track.cover.ifEmpty { track.coverLarge }, 52.dp); Column(Modifier.padding(start = 14.dp)) { Words(track.name, 17, weight = FontWeight.SemiBold); Words(track.by, 13, color = paint.sub) } }
+    Row(Modifier.padding(20.dp, 4.dp, 20.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) { Cover(track.cover.ifEmpty { track.coverLarge }, 52.dp); Column(Modifier.padding(start = 14.dp)) { Words(track.name, 17, weight = FontWeight.SemiBold); Words(track.by, 13, color = paint.sub); core.playsOf(track.uri).takeIf { it > 0 }?.let { Words(tr("Прослушиваний здесь: ", "Plays on this phone: ") + it, 12, color = paint.button) } } }
     if (track.uri.startsWith("spotify:track:")) {
         val liked = core.saved[track.uri] == true
         if (from != LIKED || !liked) Line(if (liked) Icons.saved else Icons.save, if (liked) tr("Убрать из любимых", "Remove from Liked Songs") else tr("Добавить в любимые", "Add to Liked Songs"), liked, then { core.like(track) })

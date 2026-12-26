@@ -1,5 +1,8 @@
 package rustify.phone
 
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
@@ -48,7 +51,7 @@ val LocalBelow = compositionLocalOf { 0.dp }
 
 @Composable private fun insets() = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp, bottom = LocalBelow.current + 16.dp)
 
-@Composable fun Song(core: Core, track: Track, mark: Boolean = true, below: String = track.by, from: String? = null, have: List<String>? = null, run: () -> Unit) {
+@Composable fun Song(core: Core, track: Track, mark: Boolean = true, below: String = track.by, from: String? = null, have: List<String>? = null, count: Int = 0, run: () -> Unit) {
     // only the two rows whose light changes are built again when another song begins
     val lit by remember(track.uri, mark) { derivedStateOf { mark && core.now.track?.uri == track.uri } }
     val density = LocalDensity.current
@@ -68,6 +71,7 @@ val LocalBelow = compositionLocalOf { 0.dp }
                 Words(below, 13, color = paint.sub)
             }
         }
+        if (count > 0) Words("$count×", 13, Modifier.padding(end = 10.dp), paint.button, FontWeight.SemiBold)
         if (track.ms > 0) Words(time(track.ms), 13, color = paint.sub)
         Press(Icons.dots, tr("Ещё", "More"), 20.dp, paint.sub, 38.dp) { core.menu(track, from) }
     } }
@@ -198,7 +202,7 @@ private fun LazyListScope.shelf(core: Core, name: String, cards: List<Card>) { i
     LaunchedEffect(moving) { if (moving) words = "" }
     var looking by rememberSaveable(uri) { mutableStateOf(false) }
     val picks = core.picks?.takeIf { it.uri == uri }
-    val rows = remember(list, order, words, picks?.tracks, picks?.doubles) { if (picks?.doubles == true) doubles(picks.tracks).flatten().map { picks.tracks[it] } else (if (picks != null) list?.copy(tracks = picks.tracks) else list)?.let { view(it, order, words) } ?: emptyList() }
+    val rows = remember(list, order, words, picks?.tracks, picks?.doubles) { if (picks?.doubles == true) doubles(picks.tracks).flatten().map { picks.tracks[it] } else (if (picks != null) list?.copy(tracks = picks.tracks) else list)?.let { view(it, order, words, core::playsOf) } ?: emptyList() }
     val places = remember(rows, picks?.tracks) { picks?.let { placesOf(it.tracks, rows) } ?: emptyList() }
     val have = if (uri == LIKED || uri == MINE || core.own.any { it.uri == uri }) emptyMap() else rememberOwned(core, rows)
     DisposableEffect(uri) { onDispose { if (core.picks?.uri == uri) core.pickNone() } }
@@ -246,7 +250,7 @@ private fun LazyListScope.shelf(core: Core, name: String, cards: List<Card>) { i
             if (moving) item("moving") { Row(Modifier.padding(16.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) { Words(tr("Тяни за полоски справа", "Drag by the lines on the right"), 14, Modifier.weight(1f), paint.sub); Pill(tr("Готово", "Done"), strong = true) { core.moving = null } } }
             if (moving) items(rows.size, { keys[it] }, { "moved" }) { n -> Moved(core, uri, rows[n], n, keys[n], state, carry) }
             else if (picks != null) items(rows.size, { keys[it] }, { "picked" }) { n -> Picked(rows[n], places[n] in picks.rows, Modifier.animateItem(fadeInSpec = null)) { core.pick(places[n]) } }
-            else items(rows.size, { keys[it] }, { "song" }) { n -> val t = rows[n]; Box(Modifier.animateItem(fadeInSpec = null)) { Song(core, t, below = if (show) episodeLine(t) else t.by, from = uri, have = have[t.uri]) { core.play(t, uri, rows) } } }
+            else items(rows.size, { keys[it] }, { "song" }) { n -> val t = rows[n]; Box(Modifier.animateItem(fadeInSpec = null)) { Song(core, t, below = if (show) episodeLine(t) else t.by, from = uri, have = have[t.uri], count = if (order == Order.Plays) core.playsOf(t.uri) else 0) { core.play(t, uri, rows) } } }
             if (show && list != null && list.tracks.size < list.total && words.isBlank()) item("older") { Box(Modifier.fillMaxWidth().padding(12.dp), Alignment.Center) { if (core.loading["older"] == true) Waits() else Pill(tr("Ещё выпуски", "More episodes")) { core.older(uri) } } }
             if (list == null && core.loading[uri] == true) item("wait") { Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { Waits() } }
         }
@@ -348,6 +352,28 @@ private fun Modifier.drawBehindTop(color: Color, light: State<Float>) = drawBehi
     }
 }
 
+/** How much was listened to on this phone, and what most. */
+@Composable private fun Counted(core: Core) = Column {
+    var span by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(span) { core.sumUp(span) }
+    Head(tr("Статистика на этом телефоне", "Statistics of this phone"))
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp)) { listOf(tr("Неделя", "Week"), tr("Месяц", "Month"), tr("Год", "Year"), tr("Всё время", "All time")).forEachIndexed { n, w -> Pill(w, strong = n == span) { span = n } } }
+    val all = core.counted ?: return@Column
+    if (all.ms == 0L) return@Column Words(tr("Здесь появится, сколько и что ты слушаешь на этом телефоне, пока Rustify запущен", "What you play on this phone while Rustify runs is counted here"), 14, Modifier.padding(16.dp, 12.dp), paint.sub, lines = 3)
+    val minutes = all.ms / 60_000
+    Words(if (minutes >= 60) "${minutes / 60} " + tr("ч", "hr") + " ${minutes % 60} " + tr("мин", "min") else "$minutes " + tr("мин", "min"), 30, Modifier.padding(16.dp, 14.dp, 16.dp, 0.dp), weight = FontWeight.Bold)
+    Words(many(all.plays, "прослушивание", "прослушивания", "прослушиваний", "play", "plays") + " • " + many(all.songs, "трек", "трека", "треков", "song", "songs"), 14, Modifier.padding(horizontal = 16.dp), paint.sub)
+    val lit = paint.button; val dim = paint.text.copy(alpha = 0.12f)
+    Canvas(Modifier.fillMaxWidth().height(84.dp).padding(16.dp, 12.dp, 16.dp, 4.dp)) {
+        val most = all.bars.max().coerceAtLeast(1); val step = size.width / all.bars.size; val thick = minOf(step * 0.7f, 22.dp.toPx())
+        all.bars.forEachIndexed { n, ms -> val high = 3.dp.toPx() + (size.height - 3.dp.toPx()) * ms / most
+            drawRoundRect(if (ms == 0L) dim else lit, Offset(n * step + (step - thick) / 2, size.height - high), Size(thick, high), CornerRadius(minOf(thick, high) / 3)) }
+    }
+    all.tracks.forEach { (track, count) -> Song(core, track, count = count) { core.play(track, null, listOf(track)) } }
+    if (all.artists.isNotEmpty()) Words(tr("Исполнители", "Artists"), 15, Modifier.padding(16.dp, 8.dp, 16.dp, 2.dp), paint.sub, FontWeight.Bold)
+    all.artists.forEachIndexed { n, (name, count) -> Row(Modifier.fillMaxWidth().padding(16.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) { Words("${n + 1}", 14, Modifier.width(24.dp), paint.sub); Words(name, 16, Modifier.weight(1f)); Words("$count×", 13, color = paint.button, weight = FontWeight.SemiBold) } }
+}
+
 @Composable private fun Profile(core: Core) {
     var span by rememberSaveable { mutableIntStateOf(0) }
     val now = rememberWall()
@@ -378,6 +404,7 @@ private fun Modifier.drawBehindTop(color: Color, light: State<Float>) = drawBehi
             item("shown") { Toggle(core.settings.shown, tr("Показывать друзьям, что я слушаю", "Show friends what I listen to")) { core.showSongs(it) } }
             item("offf") { Toggle(true, tr("Друзья", "Friends"), if (core.circle.devices > 0) tr("Если выключить, этот телефон отключится от компьютера, на нём друзья останутся", "Turning it off disconnects this phone from the computer, where the friends stay") else tr("Если выключить, всё о тебе удалится с сервера", "Turning it off deletes everything about you from the server")) { core.friends(false) } }
         }
+        item("counted") { Counted(core) }
         item("tops") { Column { Head(tr("Чаще всего слушаешь", "You listen to most")); Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp)) { listOf(tr("Месяц", "Month"), tr("Полгода", "6 months"), tr("Год", "Year")).forEachIndexed { n, w -> Pill(w, strong = n == span) { span = n; core.loadTops(n) } } } } }
         val tops = core.tops[span]
         if (tops == null) item("wait") { Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { Waits() } }

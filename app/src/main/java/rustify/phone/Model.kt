@@ -97,11 +97,11 @@ fun besides(all: List<Track>, uri: String, around: Boolean, side: Int): Track? {
 
 enum class Order(val ru: String, val en: String) {
     Own("Свой порядок", "Custom order"), Added("По дате добавления", "Date added"), Name("По названию", "Title"),
-    Artist("По исполнителю", "Artist"), Album("По альбому", "Album"), Length("По длительности", "Duration"),
+    Artist("По исполнителю", "Artist"), Album("По альбому", "Album"), Length("По длительности", "Duration"), Plays("По прослушиваниям", "Plays"),
 }
 
 /** The rows of a list that fit the words, in the order that is wanted. */
-fun view(list: Tracks, order: Order, words: String): List<Track> {
+fun view(list: Tracks, order: Order, words: String, plays: (String) -> Int = { 0 }): List<Track> {
     val w = words.trim().lowercase()
     val rows = if (w.isEmpty()) list.tracks else list.tracks.filter { w in it.name.lowercase() || w in it.by.lowercase() || w in it.album.name.lowercase() }
     return when (order) {
@@ -111,6 +111,7 @@ fun view(list: Tracks, order: Order, words: String): List<Track> {
         Order.Artist -> rows.sortedBy { it.by.lowercase() }
         Order.Album -> rows.sortedBy { it.album.name.lowercase() }
         Order.Length -> rows.sortedBy { it.ms }
+        Order.Plays -> rows.sortedByDescending { plays(it.uri) }
     }
 }
 

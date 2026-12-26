@@ -19,6 +19,8 @@ import kotlin.math.abs
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.InetSocketAddress
+import java.io.File
+import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -389,7 +391,7 @@ class Core(private val context: Context, private val places: Places, private val
         val uri = listUri(now.context)
         val mine = now.track?.takeIf(files::has)
         if (mine != null) { onDisk = true; row = listOf(mine) }
-        if (mine != null && uri in listOf(MINE, LIKED) || mine != null && uri.startsWith("spotify:playlist:")) return loadList(uri) { if (onDisk && row.size == 1) { row = view(it, settings.orders[uri] ?: ownOrder(uri), "").distinctBy { t -> t.uri }; if (now.shuffle) mixRow(); beside(1); beside(-1) } }
+        if (mine != null && uri in listOf(MINE, LIKED) || mine != null && uri.startsWith("spotify:playlist:")) return loadList(uri) { if (onDisk && row.size == 1) { row = view(it, settings.orders[uri] ?: ownOrder(uri), "", ::playsOf).distinctBy { t -> t.uri }; if (now.shuffle) mixRow(); beside(1); beside(-1) } }
         if (uri == LIKED || uri.startsWith("spotify:playlist:") && !isShownOtherwise(uri) || uri.startsWith("spotify:album:")) loadList(uri) { if (listUri(now.context) == uri) { beside(1); beside(-1) } }
     }
 
@@ -551,7 +553,7 @@ class Core(private val context: Context, private val places: Places, private val
     private fun ours() = !onDisk && away == null && row.any { it.uri == now.track?.uri }
     private fun takeRow(to: Track) {
         val uri = listUri(now.context); val list = lists[uri]
-        val all = sequence().ifEmpty { list?.let { view(it, settings.orders[uri] ?: ownOrder(uri), "") } ?: emptyList() }.distinctBy { it.uri }
+        val all = sequence().ifEmpty { list?.let { view(it, settings.orders[uri] ?: ownOrder(uri), "", ::playsOf) } ?: emptyList() }.distinctBy { it.uri }
         row = if (all.any { it.uri == to.uri }) all else listOfNotNull(now.track, to); plain = row; later = 0
         if (now.shuffle) mixRow()
     }
@@ -629,6 +631,7 @@ class Core(private val context: Context, private val places: Places, private val
     private var trialCut: Cut? = null; private var trialOld: Cut? = null
     private fun followed() {
         cutting?.cancel()
+        count()
         if (sleep == 0L) watchSleep()
         if (episodeAt?.track?.uri != now.track?.uri || !now.playing) keepPlace()
         episodeAt = now.takeIf { it.track?.episode == true }
@@ -749,7 +752,7 @@ class Core(private val context: Context, private val places: Places, private val
             if (uri.startsWith(MIX)) say(tr("Собираю микс", "Making the mix"))
             return loadList(uri) { if (it.tracks.isEmpty()) say(tr("Здесь пока нечего играть", "Nothing to play here yet")) else playList(uri, shuffle) }
         }
-        val rows = view(list, settings.orders[uri] ?: ownOrder(uri), "").filter(::can)
+        val rows = view(list, settings.orders[uri] ?: ownOrder(uri), "", ::playsOf).filter(::can)
         if (rows.isEmpty()) return say(tr("Здесь пока нечего играть", "Nothing to play here yet"))
         if (":show:" in uri) return play(rows.find { it.resume > 0 } ?: rows.first(), uri, rows) // the one that was begun, else the newest
         val track = if (shuffle) rows.filter { it.uri != now.track?.uri }.ifEmpty { rows }.random() else rows.first()
@@ -760,6 +763,7 @@ class Core(private val context: Context, private val places: Places, private val
         alone(); offDisk()
         if (reach()) remote.play(uri) else io { api.play(uri, null) }
     }
+    fun playsOf(uri: String) = plays[uri] ?: 0
     fun ownOrder(uri: String) = if (uri == LIKED || !isShownOtherwise(uri) && ":playlist:" in uri) Order.Added else Order.Own
 
     private var starting: Job? = null
@@ -1251,6 +1255,49 @@ class Core(private val context: Context, private val places: Places, private val
         if (inside != null && inside.to < track.ms - 700) return jump(inside)
         if (inside != null && now.playing) return next()
         heardAt = at; followed()
+    }
+
+    // --- what was listened to on this phone
+
+    /** How often every song was played here. */
+    var plays by mutableStateOf(emptyMap<String, Int>()); private set
+    var counted by mutableStateOf<Summary?>(null); private set
+    private var countedSpan = 0
+    private val heardLines = File(context.filesDir, "plays.txt")
+    /** The song that is being heard is kept here while it is paused: the program may be ended meanwhile. */
+    private val heardNow = File(context.filesDir, "plays.now")
+    private var spell: Spell? = null
+    /** One after another, so that the lines stay whole and in their order. */
+    private val book = Dispatchers.IO.limitedParallelism(1)
+    init { loadPlays() }
+
+    private fun loadPlays() { scope.launch { plays = withContext(book) {
+        if (heardNow.exists()) { heardLines.appendText(heardNow.readText()); heardNow.delete() }
+        if (heardLines.exists()) heardLines.useLines(block = ::playsIn) else emptyMap()
+    } } }
+    /** With every change of what plays. What another device plays is not heard here. */
+    private fun count() {
+        val track = now.track
+        val here = now.playing && away == null && expected == null
+        val at = now.position(clock())
+        val going = spell
+        if (going != null && going.goes(track?.uri.orEmpty(), at, here, clock())) {
+            if (!here) going.entry(wall())?.let { e -> scope.launch(book) { runCatching { heardNow.writeText(e.line()) } } }
+            return
+        }
+        spell = if (here && track != null && track.name.isNotEmpty()) Spell(track, at, clock()) else null
+        val entry = going?.entry(wall())
+        if (going == null) return
+        scope.launch(book) { runCatching { heardNow.delete(); if (entry != null) heardLines.appendText(entry.line()) } }
+        if (entry != null) { if (entry.counts) plays = plays + (entry.track.uri to (plays[entry.track.uri] ?: 0) + 1); if (counted != null) sumUp(countedSpan) }
+    }
+    fun sumUp(span: Int) {
+        countedSpan = span
+        scope.launch {
+            val time = wall()
+            val new = withContext(book) { val beside = TimeZone.getDefault().getOffset(time) / 1000L; if (heardLines.exists()) heardLines.useLines { sum(it, span, time / 1000, beside) } else sum(emptySequence(), span, time / 1000, beside) }
+            if (countedSpan == span) counted = new
+        }
     }
 
     // --- listening together with a friend
