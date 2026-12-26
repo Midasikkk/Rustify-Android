@@ -257,7 +257,7 @@ class Core(private val context: Context, private val places: Places, private val
         sheet != null -> { sheet = null; true }
         moving != null -> { moving = null; true }
         picks != null && !playerOpen -> { picks = null; true }
-        playerOpen && lyricsOpen -> { lyricsOpen = false; true }
+        playerOpen && lyricsOpen && now.track?.episode != true -> { lyricsOpen = false; true }
         playerOpen -> { playerOpen = false; true }
         pages.size > 1 -> { pages.removeAt(pages.lastIndex); true }
         else -> false

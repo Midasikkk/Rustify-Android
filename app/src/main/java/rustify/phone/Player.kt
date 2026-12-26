@@ -75,18 +75,19 @@ fun large(url: String) = url.replace("ab67616d00001e02", "ab67616d0000b273")
     val track = now.track ?: return
     val time = rememberClock(now.playing && live)
     val view = rememberView(core)
-    val may = core.settings.ring == true && mayListen(LocalContext.current); val hears = may && now.playing && live && core.away == null; val light = core.settings.around != Around.None && !core.lyricsOpen
+    val verses = core.lyricsOpen && !track.episode // an episode has no words, and no button to leave them
+    val may = core.settings.ring == true && mayListen(LocalContext.current); val hears = may && now.playing && live && core.away == null; val light = core.settings.around != Around.None && !verses
     LifecycleStartEffect(hears, light) { if (hears) core.pulse.start(light); onStopOrDispose { core.pulse.stop(); core.keepHeard() } }
-    AnimatedVisibility(core.lyricsOpen, enter = fadeIn(tween(400)), exit = fadeOut(tween(350))) { Backdrop(track.coverLarge.ifEmpty { track.cover }, now.playing && live, covers) }
+    AnimatedVisibility(verses, enter = fadeIn(tween(400)), exit = fadeOut(tween(350))) { Backdrop(track.coverLarge.ifEmpty { track.cover }, now.playing && live, covers) }
     Column(Modifier.fillMaxSize().systemBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Press(Icons.down, tr("Свернуть", "Close")) { core.playerOpen = false }
             val from = listUri(now.context)
             Words(core.lists[from]?.title ?: (core.cards.find { it.uri == from } ?: Card(from.takeIf { it == LIKED } ?: "")).title, 13, Modifier.weight(1f), paint.sub, FontWeight.Medium, align = TextAlign.Center)
-            if (core.lyricsOpen && !track.episode) Box(Modifier.size(44.dp).tap(0.9f) { core.sheet = Sheet.Under }, Alignment.Center) { Words("Аа", 16, color = if (core.settings.meaning || core.settings.reading) paint.button else paint.sub, weight = FontWeight.Bold) }
+            if (verses) Box(Modifier.size(44.dp).tap(0.9f) { core.sheet = Sheet.Under }, Alignment.Center) { Words("Аа", 16, color = if (core.settings.meaning || core.settings.reading) paint.button else paint.sub, weight = FontWeight.Bold) }
             Press(Icons.dots, tr("Ещё", "More")) { core.menu(track, listUri(now.context)) }
         }
-        AnimatedContent(core.lyricsOpen, Modifier.weight(1f).fillMaxWidth(), { fadeIn(tween(260)) togetherWith fadeOut(tween(160)) }, label = "") { open ->
+        AnimatedContent(verses, Modifier.weight(1f).fillMaxWidth(), { fadeIn(tween(260)) togetherWith fadeOut(tween(160)) }, label = "") { open ->
             if (open) Verses(core, time) else Discs(core, view, now.playing && live, live)
         }
         Row(Modifier.fillMaxWidth().padding(24.dp, 10.dp, 14.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
