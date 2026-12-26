@@ -331,8 +331,9 @@ class Core(private val context: Context, private val places: Places, private val
         val top = shelves.artists.map { it.name }; val today = day(wall())
         if (shelves.asked == today || top.isEmpty()) return
         ask("released", quiet = true) {
-            val new = io { api.released(top) }
-            shelves = shelves.copy(released = new, asked = today); val all = shelves
+            val (new, whole) = io { api.released(top) }
+            // where Deezer has refused it is asked again soon, not tomorrow
+            shelves = shelves.copy(released = if (whole) new else new.ifEmpty { shelves.released }, asked = if (whole) today else shelves.asked); val all = shelves
             io { store.keep("shelves", Shelves.serializer(), all) }
         }
     }

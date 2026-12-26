@@ -130,5 +130,21 @@ class WebApiTest {
         assertEquals("me", api.me().uri)
     }
 
+    @Test fun `new releases tell when Deezer has refused`() {
+        var refuses = true
+        val api = api { what, _ ->
+            200 to when {
+                "/me/following" in what -> """{"artists":{"items":[],"cursors":{}}}"""
+                refuses -> """{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}"""
+                "/search/artist" in what -> """{"data":[{"id":1,"name":"A","nb_fan":1}]}"""
+                else -> """{"data":[{"title":"T","release_date":"9999-01-01","cover_medium":""}]}"""
+            }
+        }
+        assertEquals(emptyList<Card>() to false, api.released(listOf("A")))
+        refuses = false
+        val (found, whole) = api.released(listOf("A"))
+        assertTrue(whole); assertEquals("T", found.single().name)
+    }
+
     @Test fun `without a net it says so`() { val api = api { _, _ -> 200 to "" }; server!!.stop(0); assertThrows(ApiError.Offline::class.java) { api.me() }; server = null }
 }

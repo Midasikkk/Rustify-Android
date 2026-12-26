@@ -255,23 +255,24 @@ class WebApi(private val http: OkHttpClient, private val at: Places, private var
         return tracks.map { full[it.uri] ?: it }
     }
 
-    private fun deezer(path: String) = parse(open(at.deezer + path) ?: "")["data"].list
+    private fun deezer(path: String, refused: () -> Unit = {}): List<JsonElement> { val data = parse(open(at.deezer + path) ?: "")["data"]; if (data !is JsonArray) refused(); return data.list }
     /** The artist of this name on Deezer; several can have it: the one that most people listen to. */
-    private fun onDeezer(name: String): String? = deezer("/search/artist?limit=5&q=${encode(name)}").filter { same(it["name"].str, name) }.maxByOrNull { it["nb_fan"].num }?.let { it["id"].str }
+    private fun onDeezer(name: String, refused: () -> Unit = {}): String? = deezer("/search/artist?limit=5&q=${encode(name)}", refused).filter { same(it["name"].str, name) }.maxByOrNull { it["nb_fan"].num }?.let { it["id"].str }
     private fun similar(name: String): List<String> = onDeezer(name)?.let { id -> deezer("/artist/$id/related?limit=10").map { it["name"].str } }.orEmpty()
-    /** The new albums of these artists and of the ones the user follows, the newest first. The open catalogue of Deezer does not count against Spotify's limit. */
-    fun released(top: List<String>): List<Card> {
+    /** The new albums of these artists and of the ones the user follows, the newest first. The open catalogue of Deezer does not count against Spotify's limit. `false`: Deezer has refused a question, so something may be missing. */
+    fun released(top: List<String>): Pair<List<Card>, Boolean> {
+        var whole = true; val refused: () -> Unit = { whole = false }
         val names = (top + attempt(emptyList()) { followed().map { it.name } }).distinct().take(60)
         val first = newSince()
         val all = together(names) { name ->
-            val found = onDeezer(name)?.let { id -> deezer("/artist/$id/albums?limit=25") }.orEmpty().filter { it["release_date"].str >= first }.map {
+            val found = onDeezer(name, refused)?.let { id -> deezer("/artist/$id/albums?limit=25", refused) }.orEmpty().filter { it["release_date"].str >= first }.map {
                 val day = it["release_date"].str
                 day to Card(RELEASE + name + "\n" + it["title"].str, it["title"].str, name + " • " + day.drop(5).split('-').reversed().joinToString("."), it["cover_medium"].str)
             }
             if (at.deezer.startsWith("https")) Thread.sleep(700) // Deezer answers fifty questions in five seconds
             found
         }.flatten()
-        return all.sortedByDescending { it.first }.map { it.second }.distinctBy { it.name.lowercase() }.take(12)
+        return all.sortedByDescending { it.first }.map { it.second }.distinctBy { it.name.lowercase() }.take(12) to whole
     }
     /** The address of such an album at Spotify. */
     fun release(artist: String, title: String): String? {
