@@ -30,6 +30,19 @@ fun themeOf(file: String, name: String): Theme? {
     return Theme(OWN_THEME + name, name, name, of("sky_top", base.skyTop), of("sky_bottom", base.skyBottom), of("text", base.text), of("subtext", base.subtext), of("button", base.button), of("card", base.card), of("row", base.row), stars)
 }
 
+private const val CODE = "rustify:theme:"
+/** The theme in one line that can be sent to anybody, the same as on the computer: seven colours, the stars, the name. */
+fun themeCode(t: Theme, name: String) = CODE + listOf(t.skyTop, t.skyBottom, t.text, t.subtext, t.button, t.card, t.row).joinToString("") { "%06x".format(it) } + (if (t.stars) "1" else "0") + ":" + name
+/** Finds such a line in what was copied, also with other words around it. */
+fun themeFromCode(text: String): Theme? {
+    val line = text.substringAfter(CODE, "").lineSequence().first()
+    val numbers = line.substringBefore(':', "")
+    if (!Regex("[0-9a-fA-F]{42}[01]").matches(numbers)) return null
+    val name = line.substringAfter(':').trim().take(40)
+    val c = IntArray(7) { numbers.substring(it * 6, it * 6 + 6).toInt(16) }
+    return Theme("", name, name, c[0], c[1], c[2], c[3], c[4], c[5], c[6], numbers[42] == '1')
+}
+
 val THEMES = listOf(
     Theme("night", "Звёздная ночь", "Starry night", 0x000000, 0x142b44, 0xffffff, 0xadb5bd, 0xfff3c4, 0x152238, 0x8fbcff),
     Theme("candy", "Сахарная вата", "Cotton candy", 0xff71b2, 0x509be1, 0xffffff, 0xfff4f4, 0xd3e9ff, 0x9f45b0, 0xffd1f5),

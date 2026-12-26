@@ -176,6 +176,19 @@ class Core(private val context: Context, private val places: Places, private val
         change(settings.copy(theme = new.key, themes = if (at < 0) settings.themes + new else settings.themes.toMutableList().apply { set(at, new) }))
     }
     fun dropTheme(theme: Theme) { trying = null; change(settings.copy(theme = if (settings.theme == theme.key) "night" else settings.theme, themes = settings.themes.filter { it.key != theme.key })) }
+    private val clipboard get() = context.getSystemService(android.content.ClipboardManager::class.java)
+    fun copyTheme() {
+        val t = theme
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Rustify", themeCode(t, tr(t.ru, t.en))))
+        say(tr("Код темы скопирован", "The theme code is copied"))
+    }
+    fun pasteTheme() {
+        val text = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+        val new = themeFromCode(text) ?: return say(tr("Сначала скопируй строку, которая начинается с rustify:theme:", "Copy the line that begins with rustify:theme: first"))
+        val old = themes.find { it.copy(key = "", ru = "", en = "") == new.copy(ru = "", en = "") } // the same colours are there already
+        if (old != null) theme(old.key) else { trying = new; keepTheme() }
+        say(tr("Тема включена", "The theme is on"))
+    }
     /** A theme from a file of the computer. */
     fun readTheme(file: Uri) { scope.launch {
         val theme = io { runCatching {
