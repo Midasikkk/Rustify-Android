@@ -19,7 +19,9 @@ data class Settings(val client: String = "", val english: Boolean? = null, val t
     /** Which [WebApi.GRANT] the last sign-in was. */
     val grant: Int = 0,
     /** What stands under the lines of the lyrics. */
-    val meaning: Boolean = false, val reading: Boolean = false)
+    val meaning: Boolean = false, val reading: Boolean = false,
+    /** A mix goes on when a list is over. */
+    val autoplay: Boolean = true)
 /** What moves around the cover. */
 @Serializable enum class Around { Glow, Ring, None }
 /** What this phone knows of the cuts that are shared with the computer: the number of the last change it has, and the songs that were changed here since. */

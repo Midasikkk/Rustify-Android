@@ -539,6 +539,8 @@ class Core(private val context: Context, private val places: Places, private val
             if (now.shuffle && ours() && new.track != null && row.any { it.uri == new.track.uri }) row = row.filter { it.uri != new.track.uri }.toMutableList().apply { add(indexOfFirst { it.uri == old?.uri } + 1, new.track) }
         }
         if (!site && now.playing && !new.playing && away == null) scope.launch { delay(800); if (!now.playing) glance() } // perhaps it goes on elsewhere
+        // the list is over and Spotify has stopped by itself
+        if (!site && away == null && now.playing && !new.playing && now.position(clock()) + 5000 >= (now.track?.ms ?: Long.MAX_VALUE)) mixAfter()?.let { return listOver(it) }
         val order = now.shuffle to now.repeat; val context = now.context
         // a song from a list is known better than the player tells it; while songs flow into each other it leaves the last seconds out of the length
         now = if (same) new.copy(track = now.track!!.copy(ms = maxOf(new.track!!.ms, now.track!!.ms), coverLarge = now.track!!.coverLarge.ifEmpty { new.track.coverLarge })) else new.copy(track = new.track?.let { t -> t.copy(ms = maxOf(t.ms, discs.values.find { it.uri == t.uri }?.ms ?: 0)) })
@@ -644,7 +646,7 @@ class Core(private val context: Context, private val places: Places, private val
     private var trialCut: Cut? = null; private var trialOld: Cut? = null
     private fun followed() {
         cutting?.cancel()
-        count()
+        count(); watchEnd()
         if (sleep == 0L) watchSleep()
         if (episodeAt?.track?.uri != now.track?.uri || !now.playing) keepPlace()
         episodeAt = now.takeIf { it.track?.episode == true }
@@ -768,7 +770,9 @@ class Core(private val context: Context, private val places: Places, private val
         val rows = view(list, settings.orders[uri] ?: ownOrder(uri), "", ::playsOf).filter(::can)
         if (rows.isEmpty()) return say(tr("Здесь пока нечего играть", "Nothing to play here yet"))
         if (":show:" in uri) return play(rows.find { it.resume > 0 } ?: rows.first(), uri, rows) // the one that was begun, else the newest
-        val track = if (shuffle) rows.filter { it.uri != now.track?.uri }.ifEmpty { rows }.random() else rows.first()
+        // a mix does not begin with the song that was just heard
+        val others = rows.filter { it.uri != now.track?.uri }.ifEmpty { rows }
+        val track = if (shuffle) others.random() else if (uri.startsWith(MIX)) others.first() else rows.first()
         play(track, uri, if (shuffle && isShownOtherwise(uri)) shuffled(rows, track, kotlin.random.Random) else rows)
     }
     /** Spotify itself chooses the songs of an artist. */
@@ -1268,6 +1272,43 @@ class Core(private val context: Context, private val places: Places, private val
         if (inside != null && inside.to < track.ms - 700) return jump(inside)
         if (inside != null && now.playing) return next()
         heardAt = at; followed()
+    }
+
+    // --- a mix follows when a list is over, as on the computer
+
+    private var ending: Job? = null
+    fun autoplay(on: Boolean) { change(settings.copy(autoplay = on)); followed() }
+    /** The mix that follows, if the song that plays is the last one of its list and nothing else comes. */
+    private fun mixAfter(): String? {
+        val track = now.track ?: return null
+        val uri = listUri(now.context)
+        // the songs of a mix are started one by one, and Spotify does not say that they are a list
+        val mixed = lists.any { (at, list) -> at.startsWith(MIX) && list.tracks.any { it.uri == track.uri } } && line.lastOrNull()?.uri == track.uri
+        if (!settings.autoplay || uri !in lists && !mixed || now.repeat != Repeat.Off || away != null || there != null || mate != null || queued || sleep == 0L || track.episode || now.shuffle && !ours()) return null
+        val order = sequence()
+        if (order.isEmpty() || order.indexOfFirst { it.uri == track.uri } != order.lastIndex) return null
+        val artist = track.artists.firstOrNull()?.uri?.takeIf { it.startsWith("spotify:artist:") } ?: return null
+        return MIX + artist.substringAfterLast(':')
+    }
+    /** Waits for the end of the song; the mix is made a little before. */
+    private fun watchEnd() {
+        ending?.cancel()
+        val track = now.track ?: return
+        if (!now.playing || expected != null || !settings.autoplay) return
+        ending = scope.launch {
+            remote.flow { flow = it }
+            fun left() = track.ms - now.position(clock()) - flow
+            delay((left() - 20_000).coerceAtLeast(0))
+            val mix = mixAfter() ?: return@launch
+            loadList(mix)
+            delay((left() - 1000).coerceAtLeast(0))
+            if (mixAfter() == mix) listOver(mix)
+        }
+    }
+    private fun listOver(mix: String) {
+        val last = expectedAt
+        // a mix that is still being made must not take the music back from what was started meanwhile
+        if (lists[mix]?.tracks.isNullOrEmpty()) loadList(mix) { if (expectedAt == last && it.tracks.isNotEmpty()) playList(mix) } else playList(mix)
     }
 
     // --- what was listened to on this phone
