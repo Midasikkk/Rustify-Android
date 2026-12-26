@@ -540,7 +540,7 @@ class Core(private val context: Context, private val places: Places, private val
         }
         if (!site && now.playing && !new.playing && away == null) scope.launch { delay(800); if (!now.playing) glance() } // perhaps it goes on elsewhere
         // the list is over and Spotify has stopped by itself
-        val over = if (!site && away == null && now.playing && !new.playing && now.position(clock()) + 5000 >= (now.track?.ms ?: Long.MAX_VALUE)) mixAfter() else null
+        val over = if (!site && away == null && ranOut(now, new, clock())) mixAfter() else null
         val order = now.shuffle to now.repeat; val context = now.context
         // a song from a list is known better than the player tells it; while songs flow into each other it leaves the last seconds out of the length
         now = if (same) new.copy(track = now.track!!.copy(ms = maxOf(new.track!!.ms, now.track!!.ms), coverLarge = now.track!!.coverLarge.ifEmpty { new.track.coverLarge })) else new.copy(track = new.track?.let { t -> t.copy(ms = maxOf(t.ms, discs.values.find { it.uri == t.uri }?.ms ?: 0)) })

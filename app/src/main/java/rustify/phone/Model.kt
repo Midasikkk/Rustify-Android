@@ -77,6 +77,14 @@ data class Now(val track: Track? = null, val playing: Boolean = false, val ms: L
     fun position(clock: Long): Long = (if (playing) ms + (clock - at) else ms).coerceIn(0, track?.ms?.takeIf { it > 0 } ?: Long.MAX_VALUE)
 }
 
+/** Whether Spotify itself has come to the end of a list: it stops near the end of the last song and leaves that song or goes back to its beginning.
+ *  A pause from outside (headset, call, the Spotify app) stays where it is and is none. */
+fun ranOut(old: Now, new: Now, clock: Long): Boolean {
+    val track = old.track ?: return false
+    val heard = new.track ?: return false
+    return old.playing && !new.playing && old.position(clock) + 5000 >= track.ms && (heard.uri != track.uri || new.ms < 1000)
+}
+
 /** The numbers of the songs in a playlist, as the Spotify app counts them; they hold for the playlist as it was with this [snapshot]. */
 @Serializable class Rows(val snapshot: String = "", val at: Map<String, Int> = emptyMap())
 fun rowsOf(snapshot: String, uris: List<String>) = Rows(snapshot, uris.withIndex().reversed().associate { it.value to it.index })
