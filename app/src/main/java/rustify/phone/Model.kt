@@ -5,6 +5,8 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 const val LIKED = "liked"
+/** An episode that is heard to its end. */
+const val OVER = -1L
 private fun titleOf(uri: String, name: String) = when (uri) { LIKED -> tr("Любимые треки", "Liked Songs"); MINE -> tr("Локальные треки", "Local tracks"); else -> name }
 
 @Immutable @Serializable
@@ -17,7 +19,12 @@ data class Track(
     val cover: String = "", @SerialName("cover_large") val coverLarge: String = "",
     val ms: Long = 0, val explicit: Boolean = false, val local: Boolean = false, val playable: Boolean = true,
     @SerialName("added_by") val addedBy: String = "", @SerialName("added_at") val addedAt: String = "", val released: String = "",
+    /** How much of an episode was heard, in milliseconds, or [OVER]. */
+    val heard: Long = 0,
 ) {
+    val episode get() = uri.startsWith("spotify:episode:")
+    /** Where an episode goes on; from the beginning when it was hardly begun or is nearly over. */
+    val resume get() = heard.takeIf { it > 5000 && it < ms - 15_000 } ?: 0
     val by get() = artists.joinToString(", ") { it.name }
     /** Only its name is known: so the public page of a mix tells it. */
     val bare get() = !local && album.uri.isEmpty()
@@ -28,6 +35,8 @@ data class Track(
 data class Tracks(
     val uri: String = "", val name: String = "", val kind: String = "", val about: String = "", val cover: String = "", val by: String = "",
     val mine: Boolean = false, val snapshot: String = "", val tracks: List<Track> = emptyList(),
+    /** How many episodes a podcast has; only the newest ones are asked for at first. */
+    val total: Int = 0,
 ) { val title get() = titleOf(uri, name) }
 
 /** Something with a cover that can be opened. */
@@ -52,7 +61,7 @@ data class Shelves(
     }
 }
 
-@Immutable data class Found(val words: String = "", val tracks: List<Track> = emptyList(), val artists: List<Card> = emptyList(), val albums: List<Card> = emptyList(), val lists: List<Card> = emptyList())
+@Immutable data class Found(val words: String = "", val tracks: List<Track> = emptyList(), val artists: List<Card> = emptyList(), val albums: List<Card> = emptyList(), val lists: List<Card> = emptyList(), val shows: List<Card> = emptyList())
 /** An artist: their songs that are heard most, and their albums. */
 @Immutable data class Band(val card: Card, val songs: List<Track> = emptyList(), val albums: List<Card> = emptyList())
 @Immutable data class Tops(val artists: List<Card> = emptyList(), val tracks: List<Track> = emptyList())
@@ -73,7 +82,7 @@ fun rowsOf(snapshot: String, uris: List<String>) = Rows(snapshot, uris.withIndex
 /** The songs of a list as Spotify plays them; `at` are its numbers of the rows of a playlist, without which its order is not known. */
 fun inOrder(list: Tracks, at: Map<String, Int>?): List<Track> = when {
     list.uri == LIKED -> view(list, Order.Added, "")
-    ":album:" in list.uri -> list.tracks
+    ":album:" in list.uri || ":show:" in list.uri -> list.tracks
     at != null -> list.tracks.filter { it.uri in at }.distinctBy { it.uri }.sortedBy { at[it.uri] }
     else -> emptyList()
 }

@@ -24,7 +24,7 @@ class FriendsTest {
         assertEquals(song, c.all[2].track); assertTrue(c.all[2].plays(100_000)); assertFalse(c.all[2].plays(400_000))
         assertEquals("a", c.mates(100_000).first().id)
         val sent = Json.parseToJsonElement(songFor(Now(song, true, 1000, 0), 500)["track"].str).jsonObject.keys
-        assertEquals("the computer reads it", setOf("uri", "name", "artists", "album", "cover", "cover_large", "ms", "explicit", "local", "playable", "added_by", "added_at", "released"), sent)
+        assertEquals("the computer reads it", setOf("uri", "name", "artists", "album", "cover", "cover_large", "ms", "explicit", "local", "playable", "added_by", "added_at", "released", "heard"), sent)
     }
 
     @Test fun `the order of the computer is taken as it is`() {

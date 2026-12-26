@@ -47,7 +47,9 @@ private const val SELDOM = 3 * 3_600_000L // the favourites of weeks and the sav
 class WebApi(private val http: OkHttpClient, private val at: Places, private var client: String, private var refresh: String, private val clock: () -> Long = System::currentTimeMillis, private val keep: (String) -> Unit) {
     companion object {
         const val REDIRECT = "http://127.0.0.1:8989/login"
-        const val SCOPES = "playlist-read-private playlist-read-collaborative user-read-playback-state user-modify-playback-state user-library-read user-library-modify playlist-modify-public playlist-modify-private user-read-recently-played user-follow-read user-top-read app-remote-control"
+        const val SCOPES = "playlist-read-private playlist-read-collaborative user-read-playback-state user-modify-playback-state user-library-read user-library-modify playlist-modify-public playlist-modify-private user-read-recently-played user-follow-read user-top-read app-remote-control user-follow-modify user-read-playback-position"
+        /** Counts up when [SCOPES] grow: an older sign-in does not allow the new things. */
+        const val GRANT = 1
     }
     private val lock = Any()
     private var token = ""
@@ -208,7 +210,28 @@ class WebApi(private val http: OkHttpClient, private val at: Places, private var
             return Tracks(uri, name, if (album["album_type"].str == "single") "Сингл" else "Альбом", album["release_date"].str.take(4), image(album["images"], 300), named(album["artists"]).joinToString(", ") { it.name }, tracks = tracks)
         }
         if (uri.startsWith(MIX)) return mix(uri, old)
+        if (":show:" in uri) return podcast(uri, id, old)
         return try { playlist(uri, id, old, me) } catch (e: ApiError.Http) { (if (e.code == 403 || e.code == 404) made(uri, old) else null) ?: throw e }
+    }
+    fun shows(): List<Card> = rows("/me/shows", 50).map { card(it["show"]!!) }.filter { it.uri.isNotEmpty() }
+    /** A podcast with its newest episodes. The older ones that were asked for already stay, and what was heard here. */
+    private fun podcast(uri: String, id: String, old: Tracks?): Tracks {
+        val about = get("/shows/$id")
+        val show = Named(about["name"].str, uri)
+        val page = get("/shows/$id/episodes?limit=50")
+        var tracks = page["items"].list.filter { it["uri"].str.isNotEmpty() }.map { episode(it, show, about["images"]) }
+        val heard = old?.tracks?.associate { it.uri to it.heard }.orEmpty()
+        tracks = tracks.map { if (it.heard == 0L) it.copy(heard = heard[it.uri] ?: 0) else it }
+        val at = old?.tracks?.indexOfFirst { it.uri == tracks.lastOrNull()?.uri } ?: -1
+        if (at >= 0) tracks = tracks + old!!.tracks.drop(at + 1)
+        return Tracks(uri, show.name, "Подкаст", about["description"].str, image(about["images"], 300), about["publisher"].str, tracks = tracks, total = page["total"].num.toInt())
+    }
+    /** The next fifty episodes. */
+    fun older(list: Tracks): Tracks {
+        val page = get("/shows/${list.uri.substringAfterLast(':')}/episodes?limit=50&offset=${list.tracks.size}")
+        val show = Named(list.name, list.uri); val known = list.tracks.mapTo(HashSet()) { it.uri }
+        val more = page["items"].list.filter { it["uri"].str.isNotEmpty() && it["uri"].str !in known }.map { episode(it, show, null) }
+        return list.copy(tracks = list.tracks + more, total = if (more.isEmpty()) list.tracks.size else list.total)
     }
     private fun playlist(uri: String, id: String, old: Tracks?, me: String): Tracks {
         val about = get("/playlists/$id?fields=name,description,collaborative,owner(id,display_name),images,snapshot_id")
@@ -286,22 +309,22 @@ class WebApi(private val http: OkHttpClient, private val at: Places, private var
         return Band(card, songs.distinctBy { it.name.lowercase() }, cards)
     }
     fun search(words: String): Found {
-        val answer = get("/search?q=${encode(words)}&type=track,album,playlist,artist&limit=10")
+        val answer = get("/search?q=${encode(words)}&type=track,album,playlist,artist,show&limit=10")
         fun cards(kind: String) = answer[kind]["items"].list.filter { it["uri"].str.isNotEmpty() }.map(::card)
-        return Found(words, answer["tracks"]["items"].list.map(::track), cards("artists"), cards("albums"), cards("playlists"))
+        return Found(words, answer["tracks"]["items"].list.map(::track), cards("artists"), cards("albums"), cards("playlists"), cards("shows"))
     }
 
     /** Starts the song inside of its list, or the list from its beginning. Without a device it is the one that plays now. */
     fun play(context: String, uri: String?, device: String = "") { call("PUT", playAt(device), buildJsonObject { put("context_uri", context); if (uri != null) putJsonObject("offset") { put("uri", uri) }; put("position_ms", 0) }) }
-    fun playTracks(uris: List<String>, device: String = "") { call("PUT", playAt(device), buildJsonObject { putJsonArray("uris") { uris.take(100).forEach { add(it) } } }) }
+    fun playTracks(uris: List<String>, device: String = "", ms: Long = 0) { call("PUT", playAt(device), buildJsonObject { putJsonArray("uris") { uris.take(100).forEach { add(it) } }; if (ms > 0) put("position_ms", ms) }) }
     private fun playAt(device: String) = "/me/player/play" + if (device.isEmpty()) "" else "?device_id=$device"
     fun steer(method: String, path: String) { call(method, "/me/player/$path") }
     fun devices(): List<Device> = get("/me/player/devices")["devices"].list.map(::device)
     fun moveTo(device: String) { call("PUT", "/me/player", buildJsonObject { putJsonArray("device_ids") { add(device) } }) }
-    fun queue(): List<Track> = get("/me/player/queue")["queue"].list.map(::track).filter { it.name.isNotEmpty() }
+    fun queue(): List<Track> = get("/me/player/queue?additional_types=episode")["queue"].list.map(::track).filter { it.name.isNotEmpty() }
     /** What plays now, and where; nothing at all gives null. */
     fun player(now: Long): Pair<Now, Device>? {
-        val p = get("/me/player")
+        val p = get("/me/player?additional_types=episode")
         if (p["item"]["uri"].str.isEmpty()) return null
         return Now(track(p["item"]), p["is_playing"].yes, p["progress_ms"].num, now, p["shuffle_state"].yes, when (p["repeat_state"].str) { "context" -> Repeat.All; "track" -> Repeat.One; else -> Repeat.Off }, p["context"]["uri"].str) to device(p["device"] ?: JsonNull)
     }
@@ -339,7 +362,15 @@ private fun named(list: JsonElement?) = list.list.map { Named(it["name"].str, it
 /** The smallest picture that is at least `size` pixels wide, else the first one. */
 internal fun image(images: JsonElement?, size: Int): String = (images.list.filter { it["width"].num >= size }.minByOrNull { it["width"].num } ?: images[0])["url"].str
 
+/** An episode as a song: its podcast stands for the artist and the album. */
+private fun episode(e: JsonElement?, show: Named, others: JsonElement?): Track {
+    val images = if (e["images"].list.isNotEmpty()) e["images"] else others
+    val point = e["resume_point"]
+    return Track(e["uri"].str, e["name"].str, listOf(show), show, image(images, 60), image(images, 242), e["duration_ms"].num, e["explicit"].yes, playable = e["is_playable"].str != "false",
+        released = e["release_date"].str, heard = if (point["fully_played"].yes) OVER else point["resume_position_ms"].num)
+}
 internal fun track(t: JsonElement?): Track {
+    if (t["type"].str == "episode") return episode(t, Named(t["show"]["name"].str, t["show"]["uri"].str), t["show"]["images"])
     val images = t["album"]["images"]
     return Track(t["uri"].str, t["name"].str, named(t["artists"]), Named(t["album"]["name"].str, t["album"]["uri"].str), image(images, 60), image(images, 242), t["duration_ms"].num, t["explicit"].yes, t["is_local"].yes,
         t["uri"].str.isNotEmpty() && t["is_playable"].str != "false", released = t["album"]["release_date"].str)
@@ -354,7 +385,7 @@ private fun row(r: JsonElement): Track {
 const val EVERYBODY = "*"
 private fun card(c: JsonElement): Card {
     val kind = c["type"].str
-    val below = when (kind) { "playlist" -> c["owner"]["display_name"].str; "album" -> named(c["artists"]).joinToString(", ") { it.name }; else -> "" }
+    val below = when (kind) { "show" -> c["publisher"].str; "playlist" -> c["owner"]["display_name"].str; "album" -> named(c["artists"]).joinToString(", ") { it.name }; else -> "" }
     return Card(c["uri"].str, c["name"].str, below, image(c["images"], 200), c["release_date"].str.take(4), kind == "artist", if (c["collaborative"].yes) EVERYBODY else c["owner"]["id"].str)
 }
 /** The liked songs, when only the newest ones of them had to be asked for: new ones come to the top, the ones below are known. */

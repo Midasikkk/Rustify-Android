@@ -97,25 +97,30 @@ fun large(url: String) = url.replace("ab67616d00001e02", "ab67616d0000b273")
                 }
             } } }
             val liked = core.saved[track.uri] == true
-            if (!track.local) Press(if (liked) Icons.saved else Icons.save, tr("Любимый", "Like"), 25.dp, if (liked) paint.button else paint.sub) { core.like(track) }
+            if (!track.local && !track.episode) Press(if (liked) Icons.saved else Icons.save, tr("Любимый", "Like"), 25.dp, if (liked) paint.button else paint.sub) { core.like(track) }
         }
         Progress(core, time, Modifier.padding(horizontal = 24.dp))
         Row(Modifier.fillMaxWidth().padding(16.dp, 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Press(Icons.shuffle, tr("Перемешать", "Shuffle"), 23.dp, if (now.shuffle) paint.button else paint.sub, dot = now.shuffle) { core.shuffle() }
+            if (track.episode) Jump("−15") { core.seek((core.now.position(clock()) - 15_000).coerceAtLeast(0)) }
+            else Press(Icons.shuffle, tr("Перемешать", "Shuffle"), 23.dp, if (now.shuffle) paint.button else paint.sub, dot = now.shuffle) { core.shuffle() }
             Press(Icons.previous, tr("Назад", "Previous"), 30.dp, room = 56.dp) { core.previous() }
             Box(Modifier.size(70.dp).tap(0.9f) { core.playPause() }.background(paint.text, CircleShape), Alignment.Center) { Ico(if (now.playing) Icons.pause else Icons.play, 32.dp, if (paint.text.luminance() > 0.5f) Color(0xff101a28) else Color.White) }
             Press(Icons.next, tr("Дальше", "Next"), 30.dp, room = 56.dp) { core.next() }
-            Press(if (now.repeat == Repeat.One) Icons.repeat1 else Icons.repeat, tr("Повтор", "Repeat"), 23.dp, if (now.repeat != Repeat.Off) paint.button else paint.sub, dot = now.repeat != Repeat.Off) { core.repeat() }
+            if (track.episode) Jump("+30") { core.seek((core.now.position(clock()) + 30_000).coerceAtMost((track.ms - 1000).coerceAtLeast(0))) }
+            else Press(if (now.repeat == Repeat.One) Icons.repeat1 else Icons.repeat, tr("Повтор", "Repeat"), 23.dp, if (now.repeat != Repeat.Off) paint.button else paint.sub, dot = now.repeat != Repeat.Off) { core.repeat() }
         }
         AnimatedVisibility(core.away != null) { Where(core, Modifier.padding(top = 4.dp)) }
         Row(Modifier.fillMaxWidth().padding(16.dp, 6.dp, 16.dp, 8.dp), Arrangement.SpaceBetween) {
-            Press(Icons.microphone, tr("Текст", "Lyrics"), 22.dp, if (core.lyricsOpen) paint.button else paint.sub) { core.lyricsOpen = !core.lyricsOpen }
+            if (!track.episode) Press(Icons.microphone, tr("Текст", "Lyrics"), 22.dp, if (core.lyricsOpen) paint.button else paint.sub) { core.lyricsOpen = !core.lyricsOpen }
             Press(Icons.cut, tr("Пропуск частей", "Skip parts"), 22.dp, if (core.cuts.isNotEmpty()) paint.button else paint.sub, dot = core.cuts.isNotEmpty()) { core.sheet = Sheet.Cutter }
             Press(core.away?.let(::iconOf) ?: Icons.devices, tr("Где играть", "Devices"), 22.dp, if (core.away != null) paint.button else paint.sub, dot = core.away != null) { core.loadDevices() }
             Press(Icons.queue, tr("Очередь", "Queue"), 22.dp, paint.sub) { core.loadQueue() }
         }
     }
 }
+
+/** A leap in an episode, by so many seconds. */
+@Composable private fun Jump(words: String, run: () -> Unit) = Box(Modifier.size(47.dp).tap(0.9f, run = run), Alignment.Center) { Words(words, 15, color = paint.sub, weight = FontWeight.Bold) }
 
 /** The rings of the light, from the cover outwards: how far, and how bright. */
 private val FAR = floatArrayOf(0f, 0.33f, 0.67f, 1f)

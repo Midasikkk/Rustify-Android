@@ -157,6 +157,7 @@ private fun LazyListScope.shelf(core: Core, name: String, cards: List<Card>) { i
                 items(f.tracks, { "song " + it.uri }, { "song" }) { t -> Song(core, t, have = have[t.uri]) { keys?.hide(); core.searched(); core.play(t, null, f.tracks) } }
                 shelf(core, tr("Альбомы", "Albums"), f.albums)
                 shelf(core, tr("Плейлисты", "Playlists"), f.lists)
+                shelf(core, tr("Подкасты", "Podcasts"), f.shows)
                 if (core.searching && f.tracks.isEmpty()) item("wait") { Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { Waits() } }
                 else if (!core.searching && f.words.isNotEmpty() && f.tracks.isEmpty() && f.artists.isEmpty() && f.lists.isEmpty()) item("none") { Words(tr("Ничего не нашлось", "Nothing found"), 16, Modifier.fillMaxWidth().padding(40.dp), paint.sub, align = TextAlign.Center) }
             }
@@ -170,15 +171,15 @@ private fun LazyListScope.shelf(core: Core, name: String, cards: List<Card>) { i
 }
 @Composable private fun Library(core: Core) {
   var tab by rememberSaveable { mutableIntStateOf(0) }
-  LaunchedEffect(tab) { when (tab) { 1 -> core.loadAlbums(); 2 -> core.loadFollowed() } }
-  val cards = when (tab) { 0 -> core.cards; 1 -> core.albums ?: core.shelves.albums; else -> core.followed.orEmpty() }
+  LaunchedEffect(tab) { when (tab) { 1 -> core.loadAlbums(); 2 -> core.loadFollowed(); 3 -> core.loadShows() } }
+  val cards = when (tab) { 0 -> core.cards; 1 -> core.albums ?: core.shelves.albums; 2 -> core.followed.orEmpty(); else -> core.shows.orEmpty() }
   LazyColumn(Modifier.fillMaxSize(), contentPadding = insets()) {
     item("head") { Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) { Words(tr("Медиатека", "Library"), 26, Modifier.weight(1f), weight = FontWeight.Bold); Press(Icons.plus, tr("Новый плейлист", "New playlist"), 26.dp) { core.sheet = Sheet.Naming(null) } } }
-    item("tabs") { Row(Modifier.padding(16.dp, 4.dp, 16.dp, 10.dp), Arrangement.spacedBy(8.dp)) { listOf(tr("Плейлисты", "Playlists"), tr("Альбомы", "Albums"), tr("Исполнители", "Artists")).forEachIndexed { n, w -> Pill(w, strong = n == tab) { tab = n } } } }
+    item("tabs") { Row(Modifier.horizontalScroll(rememberScrollState()).padding(16.dp, 4.dp, 16.dp, 10.dp), Arrangement.spacedBy(8.dp)) { listOf(tr("Плейлисты", "Playlists"), tr("Альбомы", "Albums"), tr("Исполнители", "Artists"), tr("Подкасты", "Podcasts")).forEachIndexed { n, w -> Pill(w, strong = n == tab) { tab = n } } } }
     if (tab == 0) item(LIKED) { CardRow(core, Card(LIKED)) }
     if (tab == 0) item(MINE) { CardRow(core, Card(MINE, below = core.files.songs.size.let { if (it == 0) tr("Музыка из файлов на телефоне", "Music from files on the phone") else many(it, "трек", "трека", "треков", "song", "songs") })) }
     items(cards, { it.uri }, { "card" }) { CardRow(core, it) }
-    if (cards.isEmpty() && core.loading[listOf("cards", "albums", "followed")[tab]] == true) item("wait") { Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { Waits() } }
+    if (cards.isEmpty() && core.loading[listOf("cards", "albums", "followed", "shows")[tab]] == true) item("wait") { Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { Waits() } }
     else if (cards.isEmpty() && tab > 0) item("none") { Words(tr("Здесь пока пусто", "Nothing here yet"), 15, Modifier.fillMaxWidth().padding(40.dp), paint.sub, align = TextAlign.Center) }
   }
 }
@@ -187,7 +188,8 @@ private fun LazyListScope.shelf(core: Core, name: String, cards: List<Card>) { i
 
 @OptIn(ExperimentalFoundationApi::class) @Composable private fun ListPage(core: Core, uri: String) {
     val list = core.lists[uri]
-    val card = remember(uri) { (core.cards + core.shelves.heard + core.shelves.mixes + core.shelves.albums + core.found.albums + core.found.lists).find { it.uri == uri } ?: Card(uri) }
+    val show = ":show:" in uri
+    val card = remember(uri) { (core.cards + core.shelves.heard + core.shelves.mixes + core.shelves.albums + core.found.albums + core.found.lists + core.found.shows + core.shows.orEmpty()).find { it.uri == uri } ?: Card(uri) }
     var words by rememberSaveable(uri) { mutableStateOf("") }
     val moving = core.moving == uri
     val carry = remember(moving) { mutableStateOf<IntOffset?>(null) }
@@ -212,15 +214,22 @@ private fun LazyListScope.shelf(core: Core, name: String, cards: List<Card>) { i
             item("head", "head") { Column(Modifier.fillMaxWidth().padding(16.dp, 0.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 CardCover(card.copy(cover = list?.cover?.ifEmpty { null } ?: card.cover), 190.dp, corner = 12.dp)
                 Words(list?.title ?: card.title, 25, Modifier.padding(top = 16.dp), weight = FontWeight.Bold, lines = 2, align = TextAlign.Center)
-                val about = listOfNotNull(list?.by?.ifEmpty { null } ?: card.below.ifEmpty { null }, list?.about?.takeIf { list.kind != "Плейлист" }?.ifEmpty { null }).joinToString(" • ")
+                val about = listOfNotNull(list?.by?.ifEmpty { null } ?: card.below.ifEmpty { null }, list?.about?.takeIf { list.kind != "Плейлист" && !show }?.ifEmpty { null }).joinToString(" • ")
                 if (about.isNotEmpty()) Words(about, 14, Modifier.padding(top = 4.dp), paint.sub)
-                if (list != null && (list.tracks.isNotEmpty() || uri != MINE)) Words(many(list.tracks.size, "трек", "трека", "треков", "song", "songs") + ", " + long(list.tracks.sumOf { it.ms }), 13, Modifier.padding(top = 3.dp), paint.sub)
+                if (show) { if (list != null) Words(many(maxOf(list.total, list.tracks.size), "выпуск", "выпуска", "выпусков", "episode", "episodes"), 13, Modifier.padding(top = 3.dp), paint.sub) }
+                else if (list != null && (list.tracks.isNotEmpty() || uri != MINE)) Words(many(list.tracks.size, "трек", "трека", "треков", "song", "songs") + ", " + long(list.tracks.sumOf { it.ms }), 13, Modifier.padding(top = 3.dp), paint.sub)
+                if (show && list != null) {
+                    if (list.about.isNotEmpty()) Words(list.about, 13, Modifier.padding(top = 8.dp), paint.sub, lines = 3, align = TextAlign.Center)
+                    val kept = core.saved[uri] == true
+                    Pill(if (kept) tr("Отписаться", "Unfollow") else tr("Подписаться", "Follow"), Modifier.padding(top = 10.dp), !kept, if (kept) Icons.check else Icons.plus) { core.keepCard(card.copy(name = list.name, below = list.by, cover = list.cover), !kept) }
+                    if (!core.renewed) SignAgain(core, tr("Чтобы выпуски продолжались с того места, где ты остановился в Spotify, войди ещё раз", "Log in once more so that episodes go on where you left them in Spotify"))
+                }
                 Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Press(Icons.search, tr("Найти в списке", "Find in the list"), 22.dp, if (looking) paint.button else paint.sub) { looking = !looking; words = "" }
-                    Press(Icons.list, tr("Порядок", "Order"), 22.dp, paint.sub) { core.sheet = Sheet.Sorting(uri) }
+                    if (!show) Press(Icons.list, tr("Порядок", "Order"), 22.dp, paint.sub) { core.sheet = Sheet.Sorting(uri) }
                     if (!uri.startsWith(MIX)) Press(Icons.dots, tr("Ещё", "More"), 22.dp, paint.sub) { core.about(uri) }
                     Spacer(Modifier.weight(1f))
-                    Press(Icons.shuffle, tr("Перемешать", "Shuffle"), 24.dp, if (shuffled) paint.button else paint.sub, dot = shuffled) { core.shuffle() }
+                    if (!show) Press(Icons.shuffle, tr("Перемешать", "Shuffle"), 24.dp, if (shuffled) paint.button else paint.sub, dot = shuffled) { core.shuffle() }
                     Spacer(Modifier.width(8.dp))
                     Box(Modifier.size(56.dp).tap(0.9f) { if (listUri(core.now.context) == uri && core.now.track != null) core.playPause() else core.playList(uri) }.background(paint.button, CircleShape), Alignment.Center) { Ico(if (playing) Icons.pause else Icons.play, 26.dp, paint.onButton) }
                 }
@@ -236,7 +245,8 @@ private fun LazyListScope.shelf(core: Core, name: String, cards: List<Card>) { i
             if (moving) item("moving") { Row(Modifier.padding(16.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) { Words(tr("Тяни за полоски справа", "Drag by the lines on the right"), 14, Modifier.weight(1f), paint.sub); Pill(tr("Готово", "Done"), strong = true) { core.moving = null } } }
             if (moving) items(rows.size, { keys[it] }, { "moved" }) { n -> Moved(core, uri, rows[n], n, keys[n], state, carry) }
             else if (picks != null) items(rows.size, { keys[it] }, { "picked" }) { n -> Picked(rows[n], places[n] in picks.rows, Modifier.animateItem(fadeInSpec = null)) { core.pick(places[n]) } }
-            else items(rows.size, { keys[it] }, { "song" }) { n -> val t = rows[n]; Box(Modifier.animateItem(fadeInSpec = null)) { Song(core, t, from = uri, have = have[t.uri]) { core.play(t, uri, rows) } } }
+            else items(rows.size, { keys[it] }, { "song" }) { n -> val t = rows[n]; Box(Modifier.animateItem(fadeInSpec = null)) { Song(core, t, below = if (show) episodeLine(t) else t.by, from = uri, have = have[t.uri]) { core.play(t, uri, rows) } } }
+            if (show && list != null && list.tracks.size < list.total && words.isBlank()) item("older") { Box(Modifier.fillMaxWidth().padding(12.dp), Alignment.Center) { if (core.loading["older"] == true) Waits() else Pill(tr("Ещё выпуски", "More episodes")) { core.older(uri) } } }
             if (list == null && core.loading[uri] == true) item("wait") { Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { Waits() } }
         }
         val shade = animateFloatAsState(if (high) 1f else 0f, tween(180), label = "")
@@ -306,6 +316,16 @@ private fun LazyListScope.shelf(core: Core, name: String, cards: List<Card>) { i
         Box(Modifier.size(56.dp, 46.dp).pointerInput(Unit) { detectDragGestures({ y = stands; held = true }, { end(true) }, { end(false) }) { change, d -> change.consume(); y += d.y } }, Alignment.Center) { val color = paint.sub; Column(verticalArrangement = Arrangement.spacedBy(5.dp)) { repeat(3) { Box(Modifier.size(20.dp, 2.dp).background(color, CircleShape)) } } }
     }
 }
+/** When an episode came out, and how much of it is left. */
+private fun episodeLine(t: Track) = listOfNotNull(t.released.ifEmpty { null }?.let { r -> r.split('-').reversed().joinToString(".") }, when {
+    t.heard == OVER -> tr("прослушан", "played")
+    t.resume > 0 -> tr("осталось ", "") + "${(t.ms - t.resume + 59_999) / 60_000} " + tr("мин.", "min left")
+    else -> null
+}).joinToString(" • ")
+@Composable private fun SignAgain(core: Core, words: String) = Column(Modifier.padding(top = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Words(words, 13, color = paint.sub, lines = 3, align = TextAlign.Center)
+    Pill(tr("Войти ещё раз", "Log in again"), Modifier.padding(top = 8.dp)) { core.signInAgain() }
+}
 private fun Modifier.drawBehindTop(color: Color, light: State<Float>) = drawBehind { drawRect(color, alpha = 0.92f * light.value) }
 
 @Composable private fun ArtistPage(core: Core, uri: String) {
@@ -317,6 +337,8 @@ private fun Modifier.drawBehindTop(color: Color, light: State<Float>) = drawBehi
             Cover(about.cover, 180.dp, round = true, icon = Icons.artist)
             Words(about.name, 27, Modifier.padding(16.dp, 14.dp), weight = FontWeight.Bold, align = TextAlign.Center, lines = 2)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Pill(tr("Слушать", "Play"), strong = true, icon = Icons.play) { core.playArtist(uri) }; Pill(tr("Микс", "Mix"), icon = Icons.shuffle) { core.go(Page.ListOf(MIX + uri.substringAfterLast(':'))) } }
+            val kept = core.saved[uri] ?: core.followed.orEmpty().any { it.uri == uri }
+            Pill(if (kept) tr("Отписаться", "Unfollow") else tr("Подписаться", "Follow"), Modifier.padding(top = 10.dp), icon = if (kept) Icons.check else Icons.plus) { core.keepCard(about.copy(uri = uri, round = true), !kept) }
         } }
         if (songs.isNotEmpty()) { item("songs") { Head(tr("Популярное", "Popular")) }; songs(core, "s", songs, have) }
         item("albums") { Head(tr("Альбомы и синглы", "Albums and singles")) }

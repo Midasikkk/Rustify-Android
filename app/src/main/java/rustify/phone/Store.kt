@@ -15,7 +15,9 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 @Serializable
-data class Settings(val client: String = "", val english: Boolean? = null, val theme: String = "night", val friends: Boolean = false, val shown: Boolean = true, val ring: Boolean? = null, val around: Around = Around.Glow, val themes: List<Theme> = emptyList(), val orders: Map<String, Order> = emptyMap(), val searched: List<String> = emptyList(), val start: String = "home")
+data class Settings(val client: String = "", val english: Boolean? = null, val theme: String = "night", val friends: Boolean = false, val shown: Boolean = true, val ring: Boolean? = null, val around: Around = Around.Glow, val themes: List<Theme> = emptyList(), val orders: Map<String, Order> = emptyMap(), val searched: List<String> = emptyList(), val start: String = "home",
+    /** Which [WebApi.GRANT] the last sign-in was. */
+    val grant: Int = 0)
 /** What moves around the cover. */
 @Serializable enum class Around { Glow, Ring, None }
 /** What this phone knows of the cuts that are shared with the computer: the number of the last change it has, and the songs that were changed here since. */

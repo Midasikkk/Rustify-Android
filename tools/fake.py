@@ -15,7 +15,14 @@ LONG = 129000
 def named(n): return {"name": BANDS[n % 4], "uri": f"spotify:artist:{n % 4:022d}", "id": f"{n % 4:022d}"}
 def images(n): return [{"url": f"{HERE}/cover/{n % 12}.png?{w}", "width": w} for w in (640, 300, 64)]
 def album(n): return {"type": "album", "name": f"Альбом {n % 12 + 1}", "uri": f"spotify:album:{n % 12:022d}", "images": images(n), "release_date": f"20{10 + n % 12}-04-01", "artists": [named(n)], "album_type": "album"}
-def song(n): return {"type": "track", "uri": f"spotify:track:{n:022d}", "name": NAMES[n % 12] + (" (Super Slowed)" if n >= 9000 else f" {n // 12 + 1}" if n >= 12 else ""), "artists": [named(n)] + ([named(n + 1)] if n % 5 == 0 else []), "album": album(n), "duration_ms": LONG + n * 1000, "explicit": n % 7 == 3, "is_playable": n != 5}
+# episodes are the numbers from 50000 on: 25 of each of three podcasts
+SHOWS = ["Ночные разговоры", "Tech Weekly", "Истории из поезда"]
+def show(n): return {"type": "show", "name": SHOWS[n % 3], "uri": f"spotify:show:{n % 3:022d}", "publisher": BANDS[n % 4], "images": images(n + 6), "description": "Разговоры обо всём, что не успели обсудить днём"}
+def episode(n):
+    k = n - 50000; s = k // 100; i = k % 100
+    point = {"resume_position_ms": 600000, "fully_played": False} if i == 1 else {"resume_position_ms": 0, "fully_played": i == 2}
+    return {"type": "episode", "uri": f"spotify:episode:{n:022d}", "name": f"Выпуск {75 - i}: про дороги и огни", "duration_ms": 1800000 + i * 60000, "images": images(s + 6), "release_date": time.strftime("%Y-%m-%d", time.gmtime(time.time() - i * 3 * 86400)), "is_playable": True, "explicit": False, "resume_point": point, "show": show(s)}
+def song(n): return episode(n) if n >= 50000 else {"type": "track", "uri": f"spotify:track:{n:022d}", "name": NAMES[n % 12] + (" (Super Slowed)" if n >= 9000 else f" {n // 12 + 1}" if n >= 12 else ""), "artists": [named(n)] + ([named(n + 1)] if n % 5 == 0 else []), "album": album(n), "duration_ms": LONG + n * 1000, "explicit": n % 7 == 3, "is_playable": n != 5}
 def artist(n): return {"type": "artist", "name": BANDS[n % 4], "uri": f"spotify:artist:{n % 4:022d}", "id": f"{n % 4:022d}", "images": images(n + 4)}
 CHANGED = {}; BORN = int(time.time())
 def plist(n): return {"type": "playlist", "name": ["Ночная дорога", "Для работы", "Spring 2026", "Тренировка", "Дождь"][n % 5], "uri": f"spotify:playlist:{n:022d}", "images": images(n + 2), "owner": {"id": "anna", "display_name": "Аня"}, "snapshot_id": f"{BORN}-{CHANGED.get(n, 0)}", "description": "Когда едешь и никуда не спешишь"}
@@ -35,7 +42,7 @@ lock = threading.RLock()
 P = {"line": list(range(0, 12)), "at": 7, "ms": 9000, "since": time.time(), "playing": "--paused" not in sys.argv, "shuffle": False, "repeat": "off", "context": f"spotify:playlist:{0:022d}", "extra": [], "on": "ph"}
 DEVICES = {"ph": ("V2329A", "Smartphone"), "pc": ("Rustify", "Computer")}
 def device(d): return {"id": d, "name": DEVICES[d][0], "type": DEVICES[d][1], "is_active": P["on"] == d}
-saved, limit = {song(n)["uri"] for n in range(0, 120, 2)}, False
+saved, limit = {song(n)["uri"] for n in range(0, 120, 2)} | {artist(n)["uri"] for n in range(3)} | {show(n)["uri"] for n in range(2)}, False
 def number(uri): n = uri.split(":")[-1]; return int(n) if n.isdigit() else 0
 def now():
     with lock:
@@ -92,7 +99,9 @@ class Spotify(BaseHTTPRequestHandler):
         elif p == "/me": out = {"id": "anna", "display_name": "Аня", "images": images(9)}
         elif p == "/me/playlists" and self.command == "POST": n = max(OWN + [4]) + 1; OWN.insert(0, n); LISTS[n] = []; NEW[n] = {"name": json.loads(raw)["name"]}; code, out = 201, shown(n)
         elif p == "/me/playlists": out = page([shown(n) for n in OWN], q)
-        elif p == "/me/following": out = {"artists": {"items": [artist(n) for n in range(4)], "cursors": {"after": None}}}
+        elif p == "/me/following": out = {"artists": {"items": [artist(n) for n in range(4) if artist(n)["uri"] in saved], "cursors": {"after": None}}}
+        elif p == "/me/shows": out = page([{"show": show(n)} for n in range(3) if show(n)["uri"] in saved], q)
+        elif p.startswith("/shows/"): n = int(ident); out = page([episode(50000 + n * 100 + i) for i in range(75)], q) if p.endswith("/episodes") else show(n)
         elif p == "/me/tracks": out = page(LIKED, q)
         elif p == "/me/albums": out = page([{"album": album(n)} for n in range(6)], q)
         elif p == "/me/top/artists": out = {"items": [artist(n) for n in range(4)]}
@@ -119,7 +128,7 @@ class Spotify(BaseHTTPRequestHandler):
                     else:
                         c = P["context"] = body["context_uri"]; line = [number(r["track"]["uri"]) for r in LIKED] if c.endswith("collection") else [number(r["item"]["uri"]) for r in rows(number(c)) if not r.get("is_local")] if ":playlist:" in c else list(range(number(c) % 12, 120, 12))
                         P["line"] = line; at = body.get("offset", {}).get("uri"); P["at"] = line.index(number(at)) if at and number(at) in line else 0
-                    put(0); P["playing"] = True
+                    put(body.get("position_ms", 0)); P["playing"] = True
                 elif what == "play": put(ms); P["playing"] = True
                 elif what == "pause": put(ms); P["playing"] = False
                 elif what == "next": move(1)
@@ -131,7 +140,7 @@ class Spotify(BaseHTTPRequestHandler):
         elif p == "/search":
             word = q["q"].replace("artist:", "").strip('"').lower(); found = [song(n) for n in range(60) if word in song(n)["name"].lower() or word in song(n)["artists"][0]["name"].lower()][:10]
             found = found[:2] + [song(9000 + number(s["uri"]) % 12) for s in found[:1]] + found[2:]  # another version of what is in the playlists
-            out = {"tracks": {"items": found}, "artists": {"items": [artist(n) for n in range(4) if word in BANDS[n].lower()] + [{**artist(n), "name": b, "uri": f"spotify:artist:{n:022d}", "id": f"{n:022d}"} for n, b in ((5, "Mira"), (6, "Second Moon")) if word == b.lower()]}, "albums": {"items": [album(n) for n in range(4)] if found else []}, "playlists": {"items": [None] + ([plist(1)] if found else [])}}
+            out = {"tracks": {"items": found}, "artists": {"items": [artist(n) for n in range(4) if word in BANDS[n].lower()] + [{**artist(n), "name": b, "uri": f"spotify:artist:{n:022d}", "id": f"{n:022d}"} for n, b in ((5, "Mira"), (6, "Second Moon")) if word == b.lower()]}, "albums": {"items": [album(n) for n in range(4)] if found else []}, "playlists": {"items": [None] + ([plist(1)] if found else [])}, "shows": {"items": [show(n) for n in range(3) if word in SHOWS[n].lower()]}}
         elif p.startswith("/playlists/") and self.command != "GET":
             n, body = int(ident), json.loads(raw); CHANGED[n] = CHANGED.get(n, 0) + 1
             if self.command == "DELETE": gone = {i["uri"] for i in body["items"]}; LISTS[n] = [r for r in rows(n) if r["item"]["uri"] not in gone]

@@ -75,25 +75,28 @@ import kotlin.math.*
         Line(Icons.addlist, tr("Добавить в плейлист", "Add to playlist")) { core.sheet = Sheet.Pick(listOf(track)) }
         Line(Icons.addqueue, tr("Добавить в очередь", "Add to queue"), run = then { core.addToQueue(track) })
     }
+    if (track.episode) Line(Icons.addqueue, tr("Добавить в очередь", "Add to queue"), run = then { core.addToQueue(track) })
+    if (track.episode && track.album.uri.startsWith("spotify:show:")) Line(Icons.album, track.album.name, run = then { core.go(Page.ListOf(track.album.uri)) })
     if (track.local && core.can(track)) Line(Icons.addqueue, tr("Добавить в очередь", "Add to queue"), run = then { core.addToQueue(track) })
     if (from != null && core.mayRemove(from) && (from != LIKED || core.saved[track.uri] != false)) Line(Icons.trash, if (from == LIKED) tr("Убрать из любимых", "Remove from Liked Songs") else if (from == MINE) tr("Убрать из списка", "Remove from the list") else tr("Убрать из этого плейлиста", "Remove from this playlist"), run = then { core.remove(track, from) })
     if (from != null && core.lists[from] != null) Line(Icons.check, tr("Выбрать несколько", "Select several"), run = then { core.pick(from, track) })
     if (track.uri == core.now.track?.uri) { Line(Icons.cut, tr("Пропускать часть трека", "Skip a part of the song")) { core.sheet = Sheet.Cutter }; Line(Icons.clock, tr("Таймер сна", "Sleep timer"), core.sleep != null) { core.sheet = Sheet.Sleep } }
     track.artists.filter { it.uri.startsWith("spotify:artist:") }.take(3).forEach { a -> Line(Icons.artist, a.name, run = then { core.go(Page.Artist(a.uri)) }) }
     if (track.album.uri.startsWith("spotify:album:")) Line(Icons.album, track.album.name, run = then { core.go(Page.ListOf(track.album.uri)) })
-    if (track.uri.startsWith("spotify:track:")) Line(Icons.link, tr("Поделиться", "Share"), run = then { core.share(track.uri, track.name) })
+    if (track.uri.startsWith("spotify:track:") || track.episode) Line(Icons.link, tr("Поделиться", "Share"), run = then { core.share(track.uri, track.name) })
 }
 
 @Composable private fun ListSheet(core: Core, uri: String) {
     fun then(run: () -> Unit): () -> Unit = { core.sheet = null; run() }
     val list = core.lists[uri]
-    val card = remember(uri) { (core.cards + core.shelves.albums + core.albums.orEmpty()).find { it.uri == uri } ?: Card(uri, list?.name ?: "", list?.by ?: "", list?.cover ?: "") }
+    val show = ":show:" in uri
+    val card = remember(uri) { (core.cards + core.shelves.albums + core.albums.orEmpty() + core.shows.orEmpty() + core.found.shows).find { it.uri == uri } ?: Card(uri, list?.name ?: "", list?.by ?: "", list?.cover ?: "") }
     val own = core.own.any { it.uri == uri }
     var sure by remember { mutableStateOf(false) }
     Row(Modifier.padding(20.dp, 4.dp, 20.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) { CardCover(card.copy(cover = card.cover.ifEmpty { list?.cover ?: "" }), 52.dp); Column(Modifier.padding(start = 14.dp)) { Words(list?.title ?: card.title, 17, weight = FontWeight.SemiBold); if (card.below.isNotEmpty()) Words(card.below, 13, color = paint.sub) } }
     if (!own && uri.startsWith("spotify:")) { val kept = core.saved[uri] ?: core.cards.any { it.uri == uri }; Line(if (kept) Icons.saved else Icons.save, if (kept) tr("Убрать из медиатеки", "Remove from your library") else tr("Добавить в медиатеку", "Add to your library"), kept, then { core.keepCard(card, !kept) }) }
-    if (list != null && list.tracks.isNotEmpty() && uri != MINE) Line(Icons.addlist, tr("Добавить всё в плейлист", "Add all to a playlist")) { core.sheet = Sheet.Pick(list.tracks) }
-    if (list != null && list.tracks.isNotEmpty()) Line(Icons.check, tr("Выбрать треки", "Select songs"), run = then { core.pick(uri) })
+    if (list != null && list.tracks.isNotEmpty() && uri != MINE && !show) Line(Icons.addlist, tr("Добавить всё в плейлист", "Add all to a playlist")) { core.sheet = Sheet.Pick(list.tracks) }
+    if (list != null && list.tracks.isNotEmpty() && !show) Line(Icons.check, tr("Выбрать треки", "Select songs"), run = then { core.pick(uri) })
     if (own && list != null && core.mayRemove(uri)) Line(Icons.album, tr("Найти дубли", "Find duplicates"), run = then { core.findDoubles(uri) })
     if (own && list != null) {
         Line(Icons.lines, tr("Изменить порядок треков", "Change the order of songs"), run = then { core.moving = uri })
