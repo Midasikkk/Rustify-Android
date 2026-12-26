@@ -1176,6 +1176,7 @@ class Core(private val context: Context, private val places: Places, private val
     /** The sound of the phone goes slowly, then it is a pause as any other, and the volume is as before. 0: at once. */
     private fun doze(ms: Long) {
         sleep = null
+        mixWanted = null // a mix that is still on its way must not start after the timer
         if (!now.playing) return
         val music = android.media.AudioManager.STREAM_MUSIC
         val full = audio.getStreamVolume(music)
@@ -1301,7 +1302,7 @@ class Core(private val context: Context, private val places: Places, private val
         val uri = listUri(now.context)
         // the songs of a mix are started one by one, and Spotify does not say that they are a list
         val mixed = lists.any { (at, list) -> at.startsWith(MIX) && list.tracks.any { it.uri == track.uri } } && line.lastOrNull()?.uri == track.uri
-        if (!settings.autoplay || uri !in lists && !mixed || now.repeat != Repeat.Off || away != null || there != null || mate != null || queued || sleep == 0L || track.episode || now.shuffle && !ours()) return null
+        if (!settings.autoplay || uri !in lists && !mixed || now.repeat != Repeat.Off || away != null || there != null || mate != null || queued || sleep == 0L || dozing?.isActive == true || track.episode || now.shuffle && !ours()) return null
         val order = sequence()
         if (order.isEmpty() || order.indexOfFirst { it.uri == track.uri } != order.lastIndex) return null
         val artist = track.artists.firstOrNull()?.uri?.takeIf { it.startsWith("spotify:artist:") } ?: return null
