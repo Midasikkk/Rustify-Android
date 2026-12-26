@@ -40,7 +40,7 @@ private fun isOf(uri: String, kind: String) = Regex("spotify:$kind:[A-Za-z0-9]+"
 fun harmless(t: Track): Track {
     fun named(n: Named, kind: String) = Named(n.name.take(300), if (isOf(n.uri, kind)) n.uri else "")
     fun picture(p: String) = if (isPicture(p)) p else ""
-    val uri = if (isOf(t.uri, "track") && !t.local) t.uri else ""
+    val uri = if ((isOf(t.uri, "track") || isOf(t.uri, "episode")) && !t.local) t.uri else "" // an episode can be heard together too
     return Track(uri, t.name.take(300), t.artists.take(10).map { named(it, "artist") }, named(t.album, "album"), picture(t.cover), picture(t.coverLarge), t.ms.coerceIn(0, 86_400_000), t.explicit, playable = uri.isNotEmpty())
 }
 

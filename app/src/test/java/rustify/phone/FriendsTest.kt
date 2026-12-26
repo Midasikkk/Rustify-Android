@@ -27,6 +27,12 @@ class FriendsTest {
         assertEquals("the computer reads it", setOf("uri", "name", "artists", "album", "cover", "cover_large", "ms", "explicit", "local", "playable", "added_by", "added_at", "released", "heard"), sent)
     }
 
+    @Test fun `an episode of a podcast can be heard together`() {
+        fun uri(u: String) = harmless(song.copy(uri = u)).run { uri to playable }
+        assertEquals("spotify:episode:4a" to true, uri("spotify:episode:4a"))
+        listOf("spotify:episode:4a/../me", "spotify:episode:", "spotify:show:4a").forEach { assertEquals(it, "" to false, uri(it)) }
+    }
+
     @Test fun `the order of the computer is taken as it is`() {
         fun row(vararg more: Pair<String, JsonElement>) = JsonObject(mapOf("song" to json.encodeToJsonElement(Track.serializer(), song), "playing" to JsonPrimitive(true), "ms" to JsonPrimitive(5000), "ago" to JsonPrimitive(700), "at" to JsonPrimitive(9), "repeat" to JsonPrimitive("All")) + more)
         val file = json.encodeToJsonElement(Track.serializer(), song.copy(uri = "rustify:there:" + "ab".repeat(16), local = true)); val bad = json.encodeToJsonElement(Track.serializer(), song.copy(uri = "file:///C:/x"))
