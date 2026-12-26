@@ -33,7 +33,7 @@ sealed interface Page {
 }
 /** The page that is open at start: the word or the list that stands in the settings. */
 fun pageOf(start: String): Page = when (start) { "home" -> Page.Home; "search" -> Page.Search; "library" -> Page.Library; "profile" -> Page.Profile; else -> Page.ListOf(start) }
-sealed interface Sheet { data class Song(val track: Track, val from: String?) : Sheet; data object Devices : Sheet; data object Listen : Sheet; data object Queue : Sheet; data object Cutter : Sheet; data class Sorting(val uri: String) : Sheet; data class Of(val uri: String) : Sheet; data class Pick(val tracks: List<Track>) : Sheet; data class Naming(val uri: String?, val tracks: List<Track> = emptyList()) : Sheet; data object Sleep : Sheet; data object AddFriend : Sheet; data object Join : Sheet; data object Paint : Sheet }
+sealed interface Sheet { data class Song(val track: Track, val from: String?) : Sheet; data object Devices : Sheet; data object Listen : Sheet; data object Queue : Sheet; data object Cutter : Sheet; data class Sorting(val uri: String) : Sheet; data class Of(val uri: String) : Sheet; data class Pick(val tracks: List<Track>) : Sheet; data class Naming(val uri: String?, val tracks: List<Track> = emptyList()) : Sheet; data object Sleep : Sheet; data object Under : Sheet; data object AddFriend : Sheet; data object Join : Sheet; data object Paint : Sheet }
 
 /** Rows of a list that are chosen, by their places in its [tracks]; `doubles`: only the songs that are there more than once are shown. */
 @Immutable data class Picks(val uri: String, val tracks: List<Track>, val rows: Set<Int>, val doubles: Boolean = false)
@@ -124,6 +124,39 @@ class Core(private val context: Context, private val places: Places, private val
     fun listen(on: Boolean) = change(settings.copy(ring = on))
     fun startAt(page: String) = change(settings.copy(start = page))
     fun around(what: Around) = change(settings.copy(around = what))
+
+    // --- what stands under the lines of the lyrics
+
+    var under by mutableStateOf(emptyMap<String, String>()); private set
+    private var underOf: Any? = null
+    /** Whether this phone can write other letters in Latin ones: Android 10 and newer. */
+    val canRead = android.os.Build.VERSION.SDK_INT >= 29
+    private fun letters(way: String, text: String): String? = if (canRead && android.os.Build.VERSION.SDK_INT >= 29) runCatching { android.icu.text.Transliterator.getInstance(way).transliterate(text) }.getOrNull() else null
+    fun meaning(on: Boolean) { change(settings.copy(meaning = on)); underneath() }
+    fun reading(on: Boolean) { change(settings.copy(reading = on)); underneath() }
+    /** Is asked while the lyrics are seen: nothing goes to the translator for songs that nobody reads. */
+    fun underneath() {
+        val words = lyrics ?: return
+        val track = now.track ?: return
+        val russian = !english; val (meaning, reading) = settings.meaning to (settings.reading && canRead)
+        val want = listOf(track.uri, meaning, reading, russian)
+        if (underOf == want) return
+        underOf = want; under = emptyMap()
+        val lines = (if (words.timed.isEmpty()) words.plain else words.timed.map { it.text }).map { it.trim() }
+        if (lines.isEmpty() || !meaning && !reading) return
+        scope.launch {
+            val read = if (reading) io { readings(lines, russian, ::letters) } else emptyList()
+            if (underOf == want) under = under(lines, read, emptyList())
+            if (!meaning) return@launch
+            val name = store.named("under", "${track.uri} $russian"); val kind = ListSerializer(String.serializer())
+            val meant = try {
+                io { store.read(name, kind)?.takeIf { it.size == lines.size } ?: meanings(lines, russian, api::translate).also { store.keep(name, kind, it) } }
+            } catch (e: Refusal) {
+                return@launch say(if (e.limit) tr("Перевод на сегодня кончился, завтра снова заработает", "No more translations today, try again tomorrow") else tr("Переводчик не отвечает", "The translator doesn't answer"))
+            } catch (_: ApiError) { underOf = null; return@launch say(tr("Переводчик не отвечает", "The translator doesn't answer")) }
+            if (underOf == want) under = under(lines, read, meant)
+        }
+    }
 
     // --- themes
 

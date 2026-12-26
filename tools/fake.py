@@ -55,7 +55,7 @@ def move(by):
     if by > 0 and P["extra"]: P["line"].insert(P["at"] + 1, P["extra"].pop(0))
     P["at"] = (P["at"] + by) % len(P["line"]); put(0)
 
-LYRICS = [("Every window holds a light", 6000, 9500), ("И пока дорога тянется до самого рассвета, никуда не нужно торопиться", 15000, 22000), ("Просто едем", 22500, 24500), ("дальше", 24800, 26500), ("сквозь ночной туман", 27000, 30000), ("туда, где тихо", 30500, 33500), ("и видно каждую звезду", 34000, 38500), ("Просто едем", 52000, 54500), ("дальше", 55000, 57000), ("La la la", 70000, 74000), ("Every window holds a light", 80000, 85000), ("Просто едем", 100000, 103000)]
+LYRICS = [("Every window holds a light", 6000, 9500), ("И пока дорога тянется до самого рассвета, никуда не нужно торопиться", 15000, 22000), ("Просто едем", 22500, 24500), ("дальше", 24800, 26500), ("сквозь ночной туман", 27000, 30000), ("туда, где тихо", 30500, 33500), ("и видно каждую звезду", 34000, 38500), ("Просто едем", 52000, 54500), ("дальше", 55000, 57000), ("La la la", 70000, 74000), ("사랑해", 75000, 77000), ("しずむ", 77000, 79000), ("Every window holds a light", 80000, 85000), ("Просто едем", 100000, 103000)]
 def lyricsfile():
     out = ["version: 1", "lines:"]
     for text, a, b in LYRICS:
@@ -152,6 +152,7 @@ class Spotify(BaseHTTPRequestHandler):
         elif p.startswith("/playlists/"): out = page(rows(int(ident)), q) if p.endswith("/items") else shown(int(ident))
         elif p.startswith("/albums/"): out = {**album(int(ident)), "tracks": page([song(n) for n in range(int(ident), 120, 12)], q)}
         elif p.startswith("/artists/"): out = page([album(n) for n in range(6)], q) if p.endswith("/albums") else artist(int(ident))
+        elif p == "/words/get": out = {"responseData": {"translatedText": "\n".join("перевод: " + line for line in q["q"].split("\n")), "detectedLanguage": "en"}, "responseStatus": 200}
         elif p in ("/get", "/search/lyrics"): out = {"duration": float(q["duration"]), "hasWordSync": True, "lyricsfile": lyricsfile()}
         elif p == "/search/artist": out = {"data": [{"id": BANDS.index(q["q"]) if q["q"] in BANDS else 9, "name": q["q"], "nb_fan": 1}]}
         elif p.startswith("/artist/") and p.endswith("/related"): out = {"data": [{"name": b} for b in BANDS + ["Mira", "Second Moon"]]}

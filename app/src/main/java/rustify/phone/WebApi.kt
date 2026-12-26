@@ -34,8 +34,8 @@ sealed class ApiError(words: String) : Exception(words) {
 }
 
 /** The addresses; the tests and the trial copy have everything at one. */
-class Places(val api: String = "https://api.spotify.com/v1", val accounts: String = "https://accounts.spotify.com", val open: String = "https://open.spotify.com", val deezer: String = "https://api.deezer.com", val lyrics: String = "https://lrclib.net/api", val friends: String = "https://rustify-friends.rustify-friends.workers.dev/", val updates: String = "https://api.github.com/repos/Midasikkk/Rustify-Android/releases/latest") {
-    companion object { fun all(base: String, friends: String? = null) = Places(base, base, base, base, base, friends ?: "$base/friends", "$base/releases/latest") }
+class Places(val api: String = "https://api.spotify.com/v1", val accounts: String = "https://accounts.spotify.com", val open: String = "https://open.spotify.com", val deezer: String = "https://api.deezer.com", val lyrics: String = "https://lrclib.net/api", val friends: String = "https://rustify-friends.rustify-friends.workers.dev/", val updates: String = "https://api.github.com/repos/Midasikkk/Rustify-Android/releases/latest", val words: String = "https://api.mymemory.translated.net") {
+    companion object { fun all(base: String, friends: String? = null) = Places(base, base, base, base, base, friends ?: "$base/friends", "$base/releases/latest", "$base/words") }
 }
 
 fun encode(text: String): String = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
@@ -363,6 +363,8 @@ class WebApi(private val http: OkHttpClient, private val at: Places, private var
     fun save(uris: List<String>, on: Boolean) = uris.chunked(40).forEach { save(it.joinToString(","), on) }
     fun save(uri: String, on: Boolean) { call(if (on) "PUT" else "DELETE", "/me/library?uris=${encode(uri)}") }
 
+    /** One question to the open translator MyMemory: it gets nothing but these lines. */
+    fun translate(words: String, to: String): Pair<Int, String> = send(Request.Builder().url("${at.words}/get?q=${encode(words)}&langpair=Autodetect%7C$to").header("User-Agent", "Rustify").build()).let { it.code to it.text }
     /** The words of a song, from the open collection LRCLIB. */
     fun lyrics(track: Track): Lyrics {
         val artist = track.artists.firstOrNull()?.name ?: return Lyrics()

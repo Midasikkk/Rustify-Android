@@ -83,6 +83,7 @@ fun large(url: String) = url.replace("ab67616d00001e02", "ab67616d0000b273")
             Press(Icons.down, tr("Свернуть", "Close")) { core.playerOpen = false }
             val from = listUri(now.context)
             Words(core.lists[from]?.title ?: (core.cards.find { it.uri == from } ?: Card(from.takeIf { it == LIKED } ?: "")).title, 13, Modifier.weight(1f), paint.sub, FontWeight.Medium, align = TextAlign.Center)
+            if (core.lyricsOpen && !track.episode) Box(Modifier.size(44.dp).tap(0.9f) { core.sheet = Sheet.Under }, Alignment.Center) { Words("Аа", 16, color = if (core.settings.meaning || core.settings.reading) paint.button else paint.sub, weight = FontWeight.Bold) }
             Press(Icons.dots, tr("Ещё", "More")) { core.menu(track, listUri(now.context)) }
         }
         AnimatedContent(core.lyricsOpen, Modifier.weight(1f).fillMaxWidth(), { fadeIn(tween(260)) togetherWith fadeOut(tween(160)) }, label = "") { open ->
@@ -246,11 +247,12 @@ fun mayListen(context: android.content.Context) = context.checkSelfPermission(an
     val lyrics = core.lyrics
     val view = LocalView.current
     DisposableEffect(Unit) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
+    LaunchedEffect(lyrics, english) { core.underneath() }
     val fading = Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent { drawContent(); drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.1f to Color.Black, 0.86f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn) }
     when {
         lyrics == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { Waits() }
         lyrics.missing -> Box(Modifier.fillMaxSize(), Alignment.Center) { Words(tr("Текста этого трека пока нет", "There are no lyrics for this song yet"), 17, Modifier.padding(32.dp), paint.sub, align = TextAlign.Center, lines = 3) }
-        lyrics.timed.isEmpty() -> LazyColumn(fading, contentPadding = PaddingValues(24.dp, 40.dp, 24.dp, 80.dp)) { items(lyrics.plain.size) { Words(lyrics.plain[it].ifBlank { " " }, 20, Modifier.padding(vertical = 5.dp), weight = FontWeight.SemiBold, lines = 6) } }
+        lyrics.timed.isEmpty() -> LazyColumn(fading, contentPadding = PaddingValues(24.dp, 40.dp, 24.dp, 80.dp)) { items(lyrics.plain.size) { Column { Words(lyrics.plain[it].ifBlank { " " }, 20, Modifier.padding(vertical = 5.dp), weight = FontWeight.SemiBold, lines = 6); core.under[lyrics.plain[it].trim()]?.let { u -> Words(u, 15, Modifier.padding(bottom = 6.dp), paint.sub, lines = 6) } } } }
         else -> BoxWithConstraints(fading) {
             val now by rememberUpdatedState(core.now)
             val lines = lyrics.timed
@@ -266,7 +268,10 @@ fun mayListen(context: android.content.Context) = context.checkSelfPermission(an
                 if (seen != null) state.animateScrollBy(seen.offset + state.layoutInfo.beforeContentPadding - rest, spring(1f, 90f)) else state.animateScrollToItem(current, (-rest).toInt() + state.layoutInfo.beforeContentPadding)
             }
             LazyColumn(Modifier.fillMaxSize(), state, PaddingValues(24.dp, 60.dp, 24.dp, maxHeight * 0.65f)) {
-                items(lines.size) { n -> Verse(lines[n], n == current, abs(n - current), free, { now.position(max(time.longValue, now.at)) }) { core.seek(lines[n].from); free = false } }
+                items(lines.size) { n -> Column {
+                    Verse(lines[n], n == current, abs(n - current), free, { now.position(max(time.longValue, now.at)) }) { core.seek(lines[n].from); free = false }
+                    if (lines[n].words.isNotEmpty()) core.under[lines[n].text.trim()]?.let { u -> Words(u, 16, Modifier.padding(bottom = 6.dp).graphicsLayer { alpha = if (n == current) 0.85f else 0.45f }, lines = 6) }
+                } }
             }
         }
     }

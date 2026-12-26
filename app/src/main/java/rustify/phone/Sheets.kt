@@ -55,6 +55,7 @@ import kotlin.math.*
                 is Sheet.Pick -> PickSheet(core, sheet.tracks)
                 is Sheet.Naming -> NameSheet(core, sheet.uri, sheet.tracks)
                 Sheet.Sleep -> SleepSheet(core)
+                Sheet.Under -> UnderSheet(core)
                 Sheet.Listen -> ListenSheet(core)
             }
         }
@@ -142,6 +143,12 @@ import kotlin.math.*
     if (at != null) Line(Icons.cross, if (at == 0L) tr("Выключить: стоит на конец трека", "Turn off: set to the end of the song") else tr("Выключить: осталось ${(at - clock()) / 60_000 + 1} мин.", "Turn off: ${(at - clock()) / 60_000 + 1} min left"), true, set(null))
     Line(Icons.note, tr("В конце трека", "At the end of the song"), at == 0L, set(0))
     for (m in listOf(5, 15, 30, 45, 60)) Line(Icons.clock, tr("Через $m мин.", "In $m min"), run = set(m))
+}
+
+@Composable private fun UnderSheet(core: Core) {
+    Words(tr("Под строками текста", "Under the lines"), 19, Modifier.padding(20.dp, 2.dp, 20.dp, 6.dp), weight = FontWeight.Bold)
+    Toggle(core.settings.meaning, tr("Перевод на русский", "Translation into English"), tr("Строки текста уходят в открытый сервис MyMemory", "The lines are sent to the open service MyMemory")) { core.meaning(it) }
+    if (core.canRead) Toggle(core.settings.reading, tr("Чтение латиницей", "Reading in Latin letters")) { core.reading(it) }
 }
 
 @Composable private fun QueueSheet(core: Core) {

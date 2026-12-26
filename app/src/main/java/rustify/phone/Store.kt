@@ -17,7 +17,9 @@ import javax.crypto.spec.GCMParameterSpec
 @Serializable
 data class Settings(val client: String = "", val english: Boolean? = null, val theme: String = "night", val friends: Boolean = false, val shown: Boolean = true, val ring: Boolean? = null, val around: Around = Around.Glow, val themes: List<Theme> = emptyList(), val orders: Map<String, Order> = emptyMap(), val searched: List<String> = emptyList(), val start: String = "home",
     /** Which [WebApi.GRANT] the last sign-in was. */
-    val grant: Int = 0)
+    val grant: Int = 0,
+    /** What stands under the lines of the lyrics. */
+    val meaning: Boolean = false, val reading: Boolean = false)
 /** What moves around the cover. */
 @Serializable enum class Around { Glow, Ring, None }
 /** What this phone knows of the cuts that are shared with the computer: the number of the last change it has, and the songs that were changed here since. */
@@ -43,7 +45,7 @@ class Store(context: Context) {
     fun has(name: String) = File(home, name).exists()
     fun drop(name: String) { File(home, name).delete() }
     /** Only the newest files stay. */
-    fun tidy() { for ((folder, most) in listOf("lists" to 60, "rows" to 60, "lyrics" to 600, "curves" to 600, "heard" to 600)) File(home, folder).listFiles()?.sortedByDescending { it.lastModified() }?.drop(most)?.forEach { it.delete() } }
+    fun tidy() { for ((folder, most) in listOf("lists" to 60, "rows" to 60, "lyrics" to 600, "curves" to 600, "heard" to 600, "under" to 600)) File(home, folder).listFiles()?.sortedByDescending { it.lastModified() }?.drop(most)?.forEach { it.delete() } }
 
     private fun key(): SecretKey {
         val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
