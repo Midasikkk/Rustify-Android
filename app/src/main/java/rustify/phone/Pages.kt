@@ -371,6 +371,7 @@ private fun Modifier.drawBehindTop(color: Color, light: State<Float>) = drawBehi
                 Box { Cover(f.cover, 46.dp, round = true, icon = Icons.person); if (f.plays(now)) Box(Modifier.align(Alignment.BottomEnd).size(13.dp).background(Color(0xff3ecf6a), CircleShape).border(2.dp, paint.bottom, CircleShape)) }
                 Column(Modifier.weight(1f).padding(start = 14.dp)) { Words(f.name, 16); Words(f.track?.let { "${it.name} • ${it.by}" } ?: tr("пока ничего", "nothing yet"), 13, color = paint.sub) }
                 if (f.track != null && !f.plays(now)) Words(ago(now - f.since), 12, color = paint.sub)
+                if (f.plays(now) || core.mate == f.id) Pill(tr("Вместе", "Together"), Modifier.padding(start = 8.dp), core.mate == f.id, if (core.mate == f.id) Icons.check else null) { core.together(f) }
                 Press(Icons.cross, tr("Убрать из друзей", "Remove friend"), 16.dp, paint.sub, 40.dp) { core.dropFriend(f) }
             } }
             item("pc") { Row(Modifier.padding(16.dp, 10.dp, 16.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) { if (core.circle.devices > 0) { Ico(Icons.computer, 20.dp, paint.button); Words(tr("Друзья, вырезанные куски, очередь и свои файлы общие с компьютером", "Friends, cuts, the queue and your own files are shared with the computer"), 14, Modifier.padding(start = 12.dp), paint.sub, lines = 2) } else Pill(tr("Подключить к компьютеру", "Connect to the computer"), icon = Icons.computer) { core.sheet = Sheet.Join } } }

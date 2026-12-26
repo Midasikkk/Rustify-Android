@@ -6,7 +6,9 @@ import kotlin.math.abs
 
 /** Somebody else with Rustify, and the song they play or have played last. `at`: the time of the clock when it was at `ms`. */
 @Immutable
-data class Friend(val id: String, val name: String, val cover: String, val track: Track?, val playing: Boolean, val ms: Long, val at: Long) {
+data class Friend(val id: String, val name: String, val cover: String, val track: Track?, val playing: Boolean, val ms: Long, val at: Long,
+    /** They listen together with this user. */
+    val withMe: Boolean = false) {
     private val end get() = at + maxOf((track?.ms ?: 0) - ms, 0)
     fun plays(now: Long) = playing && now < end + 10_000
     /** Since when nothing plays. */
@@ -19,13 +21,13 @@ data class Friend(val id: String, val name: String, val cover: String, val track
 }
 
 /** What the friends were told last. */
-data class Told(val song: String, val playing: Boolean, val start: Long) {
+data class Told(val song: String, val playing: Boolean, val start: Long, val with: String? = null) {
     companion object {
         /** What has to be told: another song, a pause, another place in the song. What only lies there since the start of the program is no news. */
-        fun news(now: Now, clock: Long, wall: Long, old: Told?): Told? {
+        fun news(now: Now, clock: Long, wall: Long, old: Told?, with: String? = null): Told? {
             val track = now.track ?: return null
-            val new = Told(track.uri, now.playing, if (now.playing) wall - now.position(clock) else 0)
-            return new.takeIf { if (old == null) it.playing else old.song != it.song || old.playing != it.playing || abs(old.start - it.start) > 3000 }
+            val new = Told(track.uri, now.playing, if (now.playing) wall - now.position(clock) else 0, with)
+            return new.takeIf { if (old == null) it.playing else old.song != it.song || old.playing != it.playing || old.with != it.with || abs(old.start - it.start) > 3000 }
         }
     }
 }
@@ -44,10 +46,14 @@ fun harmless(t: Track): Track {
 
 /** The computer wants every field to be there. */
 private val whole = Json { encodeDefaults = true }
-fun songFor(now: Now, clock: Long): JsonElement {
+fun songFor(now: Now, clock: Long, with: String? = null): JsonElement {
     val track = now.track ?: return JsonNull
-    return buildJsonObject { put("track", whole.encodeToString(Track.serializer(), harmless(track))); put("length", track.ms); put("ms", now.position(clock)); put("playing", now.playing) }
+    var song = whole.encodeToJsonElement(Track.serializer(), harmless(track)).jsonObject
+    if (with != null) song = JsonObject(song + ("with" to JsonPrimitive(with))) // the server passes it on as a part of the song
+    return buildJsonObject { put("track", song.toString()); put("length", track.ms); put("ms", now.position(clock)); put("playing", now.playing) }
 }
+/** How the server calls the person with this key. */
+fun idOf(key: String) = java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).take(16).joinToString("") { "%02x".format(it) }
 
 /** Songs from the user's own computer; a file there has a name instead of an address. */
 fun there(row: JsonElement?, clock: Long): There? {
@@ -59,10 +65,10 @@ fun there(row: JsonElement?, clock: Long): There? {
         row["mixes"].list.take(24).map { Card(it["uri"].str, it["name"].str.take(300), cover = it["cover"].str.takeIf(::isPicture) ?: "") }.filter { isOf(it.uri, "playlist") && isMade(it.uri) })
 }
 
-fun circle(answer: JsonElement, wall: Long, clock: Long = 0): Circle {
+fun circle(answer: JsonElement, wall: Long, clock: Long = 0, me: String = ""): Circle {
     val all = answer["friends"].list.map { f ->
         val track = runCatching { json.decodeFromString(Track.serializer(), f["track"].str) }.getOrNull()?.let(::harmless)?.takeIf { it.name.isNotEmpty() }
-        Friend(f["id"].str, f["name"].str.take(60), f["cover"].str.takeIf(::isPicture) ?: "", track, track != null && f["playing"].yes, f["ms"].num, wall - f["ago"].num)
+        Friend(f["id"].str, f["name"].str.take(60), f["cover"].str.takeIf(::isPicture) ?: "", track, track != null && f["playing"].yes, f["ms"].num, wall - f["ago"].num, me.isNotEmpty() && runCatching { Json.parseToJsonElement(f["track"].str)["with"].str == me }.getOrDefault(false))
     }
     return Circle(answer["code"].str, answer["owner"].yes, all, devices = answer["devices"].num.toInt(), cut = answer["cut"].num, file = answer["file"].num, todo = answer["todo"].yes, there = there(answer["row"], clock))
 }

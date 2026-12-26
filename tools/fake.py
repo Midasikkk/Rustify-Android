@@ -2,7 +2,7 @@
 
     python tools/fake.py            then: adb reverse tcp:8990 tcp:8990
 Prints every command that changes something, so that a test can read what was asked."""
-import colorsys, io, json, random, re, sys, threading, time, urllib.parse
+import base64, colorsys, hashlib, io, json, random, re, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from PIL import Image, ImageDraw
 
@@ -78,17 +78,33 @@ def cover(n, w):
         out = io.BytesIO(); im.save(out, "PNG"); pictures[n, w] = out.getvalue()
     return pictures[n, w]
 
+# what the first friend plays; GET /friend?n=5&playing=0&ms=0&with=1 changes it, and whoever listens at the line hears of it
+FRIEND = {"n": 3, "playing": 1, "ms": 20000, "at": time.time(), "with": 0, "me": "", "told": 0}
+
 def friends(body):
-    def f(i, name, n, playing, ago): s = song(n); return {"id": str(i), "name": name, "cover": "", "playing": playing, "ms": 20000, "ago": ago, "track": json.dumps({"uri": s["uri"], "name": s["name"], "artists": s["artists"], "album": {"name": s["album"]["name"], "uri": s["album"]["uri"]}, "cover": "", "cover_large": "", "ms": s["duration_ms"], "explicit": False, "local": False, "playable": True, "added_by": "", "added_at": ""})}
+    if body.get("key"): FRIEND["me"] = hashlib.sha256(body["key"].encode()).hexdigest()[:32]
+    def f(i, name, n, playing, ago, ms=20000, me=""): s = song(n); return {"id": str(i), "name": name, "cover": "", "playing": playing, "ms": ms, "ago": ago, "track": json.dumps({"uri": s["uri"], "name": s["name"], "artists": s["artists"], "album": {"name": s["album"]["name"], "uri": s["album"]["uri"]}, "cover": "", "cover_large": "", "ms": s["duration_ms"], "explicit": False, "local": False, "playable": True, "added_by": "", "added_at": "", **({"with": me} if me else {})})}
     wrong = "code" if body.get("add") not in (None, "K7M29-QXP4T", "owner") else None
-    return {"code": "ABCDE12345", "owner": False, "friends": [f(1, "Лёша", 3, True, 4000), f(2, "Марина", 8, False, 900000)], "wrong": wrong}
+    return {"code": "ABCDE12345", "owner": False, "friends": [f(1, "Лёша", FRIEND["n"], bool(FRIEND["playing"]), int((time.time() - FRIEND["at"]) * 1000), FRIEND["ms"], FRIEND["me"] if FRIEND["with"] else ""), f(2, "Марина", 8, False, 900000)], "wrong": wrong}
 
 
 class Spotify(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    def line(self):
+        accept = base64.b64encode(hashlib.sha1((self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        self.send_response(101); self.send_header("Upgrade", "websocket"); self.send_header("Connection", "Upgrade"); self.send_header("Sec-WebSocket-Accept", accept); self.end_headers()
+        self.close_connection, heard = True, -1
+        try:
+            while True:
+                if heard != FRIEND["told"]:
+                    heard = FRIEND["told"]; data = json.dumps(friends({})).encode()
+                    self.wfile.write((bytes([0x81, len(data)]) if len(data) < 126 else bytes([0x81, 126]) + len(data).to_bytes(2, "big")) + data); self.wfile.flush()
+                time.sleep(0.3)
+        except OSError: pass
     def answer(self):
         global limit
         u = urllib.parse.urlsplit(self.path); q = dict(urllib.parse.parse_qsl(u.query)); p = u.path
+        if self.headers.get("Upgrade", "").lower() == "websocket": return self.line()
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
         code, out, kind = 200, None, "application/json"
         if self.command != "GET" and p != "/api/token": print(self.command, self.path, re.sub(r'"key":"[^"]*"', '"key":"…"', raw), flush=True)
@@ -160,6 +176,7 @@ class Spotify(BaseHTTPRequestHandler):
         elif p == "/flow": out = {"flow": FLOW}
         elif p == "/releases/latest": out = NEWEST
         elif p == "/new.apk": out, kind = open(sys.argv[-1], "rb").read(), "application/vnd.android.package-archive"
+        elif p == "/friend": FRIEND.update({k: int(v) for k, v in q.items()}); FRIEND["at"] = time.time(); FRIEND["told"] += 1; out = FRIEND
         elif p == "/friends": out = friends(json.loads(raw)) if raw else None; code = 200 if raw else 404
         else: code = 404
         if limit and p.startswith("/search"): code, out = 429, None

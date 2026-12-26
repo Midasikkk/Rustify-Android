@@ -111,6 +111,11 @@ fun large(url: String) = url.replace("ab67616d00001e02", "ab67616d0000b273")
             else Press(if (now.repeat == Repeat.One) Icons.repeat1 else Icons.repeat, tr("Повтор", "Repeat"), 23.dp, if (now.repeat != Repeat.Off) paint.button else paint.sub, dot = now.repeat != Repeat.Off) { core.repeat() }
         }
         AnimatedVisibility(core.away != null) { Where(core, Modifier.padding(top = 4.dp)) }
+        AnimatedVisibility(core.mate != null) { Row(Modifier.padding(top = 4.dp).tap(0.98f) { core.alone() }, verticalAlignment = Alignment.CenterVertically) {
+            Ico(Icons.person, 15.dp, paint.button)
+            Words(tr("Слушаем вместе: ", "Listening together: ") + core.mateName, 12, Modifier.padding(start = 7.dp), paint.button, FontWeight.Medium)
+            Ico(Icons.cross, 11.dp, paint.sub, Modifier.padding(start = 10.dp))
+        } }
         Row(Modifier.fillMaxWidth().padding(16.dp, 6.dp, 16.dp, 8.dp), Arrangement.SpaceBetween) {
             if (!track.episode) Press(Icons.microphone, tr("Текст", "Lyrics"), 22.dp, if (core.lyricsOpen) paint.button else paint.sub) { core.lyricsOpen = !core.lyricsOpen }
             Press(Icons.cut, tr("Пропуск частей", "Skip parts"), 22.dp, if (core.cuts.isNotEmpty()) paint.button else paint.sub, dot = core.cuts.isNotEmpty()) { core.sheet = Sheet.Cutter }
