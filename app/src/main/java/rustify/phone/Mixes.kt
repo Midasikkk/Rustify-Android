@@ -4,6 +4,11 @@ import kotlinx.serialization.json.*
 
 const val MIX = "rustify:mix:" // then the id of an artist, or NEW
 const val NEW = "rustify:mix:new"
+/** A new album that is known only by its names: this, the artist, a new line, the title. */
+const val RELEASE = "rustify:release:"
+private const val NEWS = 60L // days: so long an album is new
+/** The oldest day of an album that is still new. */
+fun newSince() = java.time.LocalDate.now().minusDays(NEWS).toString()
 
 /** Whether Spotify has made this list for one listener: the daily mixes, the radios, Discover Weekly. Its songs are read from the public widget page. */
 fun isMade(uri: String) = uri.startsWith("spotify:playlist:37i9dQZF1E") || uri.startsWith("spotify:playlist:37i9dQZEVX")

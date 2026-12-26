@@ -108,6 +108,7 @@ private fun LazyListScope.shelf(core: Core, name: String, cards: List<Card>) { i
         if (core.settings.friends && core.circle.all.any { it.track != null }) item("friends", "friends") { FriendsShelf(core) }
         shelf(core, tr("Недавно слушали", "Recently played"), s.heard)
         shelf(core, tr("Для тебя", "Made for you"), if (s.artists.isEmpty()) emptyList() else listOf(Card(NEW, tr("Открытия дня", "Discoveries of the day"))) + s.artists.take(6).map { Card(MIX + it.uri.substringAfterLast(':'), tr("Микс: ${it.name}", "${it.name} Mix"), cover = it.cover) })
+        shelf(core, tr("Новые релизы", "New releases"), s.released)
         shelf(core, tr("Миксы Spotify", "Spotify mixes"), s.mixes)
         shelf(core, tr("Тебе может понравиться", "You may like"), s.fresh)
         shelf(core, tr("Твои исполнители", "Your artists"), s.artists)
@@ -189,7 +190,7 @@ private fun LazyListScope.shelf(core: Core, name: String, cards: List<Card>) { i
 @OptIn(ExperimentalFoundationApi::class) @Composable private fun ListPage(core: Core, uri: String) {
     val list = core.lists[uri]
     val show = ":show:" in uri
-    val card = remember(uri) { (core.cards + core.shelves.heard + core.shelves.mixes + core.shelves.albums + core.found.albums + core.found.lists + core.found.shows + core.shows.orEmpty()).find { it.uri == uri } ?: Card(uri) }
+    val card = remember(uri) { (core.cards + core.shelves.heard + core.shelves.mixes + core.shelves.albums + core.shelves.released + core.found.albums + core.found.lists + core.found.shows + core.shows.orEmpty()).find { it.uri == uri } ?: Card(uri) }
     var words by rememberSaveable(uri) { mutableStateOf("") }
     val moving = core.moving == uri
     val carry = remember(moving) { mutableStateOf<IntOffset?>(null) }

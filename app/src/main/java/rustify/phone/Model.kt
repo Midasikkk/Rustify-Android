@@ -51,6 +51,8 @@ data class Shelves(
     val albums: List<Card> = emptyList(), val top: List<Track> = emptyList(), val mixes: List<Card> = emptyList(),
     /** Artists that sound like the own ones, found anew every [day]. */
     val fresh: List<Card> = emptyList(), val day: String = "",
+    /** New albums of the own artists, and the day on which they were looked for. */
+    val released: List<Card> = emptyList(), val asked: String = "",
     /** When the albums, artists and favourites were asked for. */
     val seldom: Long = 0,
 ) {

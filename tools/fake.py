@@ -137,6 +137,7 @@ class Spotify(BaseHTTPRequestHandler):
                 elif what == "shuffle": P["shuffle"] = q["state"] == "true"
                 elif what == "repeat": P["repeat"] = q["state"]
                 elif what == "queue": P["extra"].append(number(q["uri"]))
+        elif p == "/search" and q.get("type") == "album": out = {"albums": {"items": [album(n) for n in range(12)]}}
         elif p == "/search":
             word = q["q"].replace("artist:", "").strip('"').lower(); found = [song(n) for n in range(60) if word in song(n)["name"].lower() or word in song(n)["artists"][0]["name"].lower()][:10]
             found = found[:2] + [song(9000 + number(s["uri"]) % 12) for s in found[:1]] + found[2:]  # another version of what is in the playlists
@@ -152,8 +153,9 @@ class Spotify(BaseHTTPRequestHandler):
         elif p.startswith("/albums/"): out = {**album(int(ident)), "tracks": page([song(n) for n in range(int(ident), 120, 12)], q)}
         elif p.startswith("/artists/"): out = page([album(n) for n in range(6)], q) if p.endswith("/albums") else artist(int(ident))
         elif p in ("/get", "/search/lyrics"): out = {"duration": float(q["duration"]), "hasWordSync": True, "lyricsfile": lyricsfile()}
-        elif p == "/search/artist": out = {"data": [{"id": 1, "name": q["q"], "nb_fan": 1}]}
-        elif p == "/artist/1/related": out = {"data": [{"name": b} for b in BANDS + ["Mira", "Second Moon"]]}
+        elif p == "/search/artist": out = {"data": [{"id": BANDS.index(q["q"]) if q["q"] in BANDS else 9, "name": q["q"], "nb_fan": 1}]}
+        elif p.startswith("/artist/") and p.endswith("/related"): out = {"data": [{"name": b} for b in BANDS + ["Mira", "Second Moon"]]}
+        elif p.startswith("/artist/") and p.endswith("/albums"): n = int(ident); out = {"data": [{"title": f"Альбом {n + 1}", "release_date": time.strftime("%Y-%m-%d", time.gmtime(time.time() - (n + 1) * 5 * 86400)), "cover_medium": f"{HERE}/cover/{n + 3}.png?300"}]}
         elif p == "/flow": out = {"flow": FLOW}
         elif p == "/releases/latest": out = NEWEST
         elif p == "/new.apk": out, kind = open(sys.argv[-1], "rb").read(), "application/vnd.android.package-archive"

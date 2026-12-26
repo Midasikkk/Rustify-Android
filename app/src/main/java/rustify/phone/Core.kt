@@ -241,7 +241,14 @@ class Core(private val context: Context, private val places: Places, private val
     /** Words that led to something are kept. */
     fun searched() { val words = found.words.ifBlank { return }; change(settings.copy(searched = (listOf(words) + settings.searched.filter { !same(it, words) }).take(10))) }
     fun forget(words: String) = change(settings.copy(searched = settings.searched - words))
-    fun openCard(card: Card) = go(if (card.round) Page.Artist(card.uri) else Page.ListOf(card.uri))
+    fun openCard(card: Card) { if (card.uri.startsWith(RELEASE)) openRelease(card) else go(if (card.round) Page.Artist(card.uri) else Page.ListOf(card.uri)) }
+    private fun openRelease(card: Card) { ask("release") {
+        val artist = card.uri.removePrefix(RELEASE).substringBefore('\n')
+        val uri = io { api.release(artist, card.name) } ?: return@ask say(tr("Этого альбома в Spotify не нашлось", "This album wasn't found on Spotify"))
+        shelves = shelves.copy(released = shelves.released.map { if (it.uri == card.uri) it.copy(uri = uri) else it }); val all = shelves
+        io { store.keep("shelves", Shelves.serializer(), all) }
+        go(Page.ListOf(uri))
+    } }
 
     private var asked = HashMap<String, Long>()
     private fun old(key: String, ms: Long): Boolean { val last = asked[key]; if (last != null && clock() - last < ms) return false; asked[key] = clock(); return true }
@@ -261,7 +268,7 @@ class Core(private val context: Context, private val places: Places, private val
         shelves = new.keepMixes(shelves.mixes) // some may have come meanwhile
         // what Spotify has not told is asked again soon, later and later
         if (whole) missed = 0 else scope.launch { delay(5000L shl missed.coerceAtMost(6)); missed++; asked.remove("shelves"); if (visible && pages.last() == Page.Home) loadShelves() }
-        freshen()
+        freshen(); releases()
     } }
     /** Once a day other artists are found that sound like the own ones. */
     private suspend fun freshen() {
@@ -270,6 +277,16 @@ class Core(private val context: Context, private val places: Places, private val
         val found = io { api.fresh(top) }
         shelves = shelves.copy(fresh = found, day = today); val new = shelves
         io { store.keep("shelves", Shelves.serializer(), new) }
+    }
+    /** Once a day new albums are looked for. */
+    private fun releases() {
+        val top = shelves.artists.map { it.name }; val today = day(wall())
+        if (shelves.asked == today || top.isEmpty()) return
+        ask("released", quiet = true) {
+            val new = io { api.released(top) }
+            shelves = shelves.copy(released = new, asked = today); val all = shelves
+            io { store.keep("shelves", Shelves.serializer(), all) }
+        }
     }
     fun loadAlbums() { if (old("albums", 600_000)) ask("albums", quiet = albums != null) { albums = io { api.albums() } } }
     fun loadFollowed() { if (old("followed", 600_000)) ask("followed", quiet = followed != null) { followed = io { api.followed() } } }
