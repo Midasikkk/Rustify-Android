@@ -558,7 +558,7 @@ class Core(private val context: Context, private val places: Places, private val
     private var trialCut: Cut? = null; private var trialOld: Cut? = null
     private fun followed() {
         cutting?.cancel()
-        if (sleep == 0L) dozing()
+        if (sleep == 0L) watchSleep()
         Triple(now.track?.uri, now.playing, now.context).let { if (it != keptNow) { keptNow = it; keepNow() } }
         if (now.playing) Playing.start(context)
         // Rustify on the computer jumps by itself, but knows nothing of what is only tried out
@@ -1012,16 +1012,54 @@ class Core(private val context: Context, private val places: Places, private val
     /** When it stops: a moment of the clock, or 0 for the end of the song. */
     var sleep by mutableStateOf<Long?>(null); private set
     private var sleeping: Job? = null
+    private var dozing: Job? = null
+    /** For the end of the song: which one, when it would be over, and how long the Spotify app lets songs flow into each other. */
+    private var sleepSong: String? = null; private var sleepEnd = Long.MAX_VALUE; private var flow = 0L
     fun sleep(minutes: Int?) {
+        dozing?.cancel()
         sleep = when (minutes) { null -> null; 0 -> 0; else -> clock() + minutes * 60_000L }
         say(when (minutes) { null -> tr("Таймер выключен", "Timer is off"); 0 -> tr("Остановлю в конце трека", "Will stop at the end of the song"); else -> tr("Остановлю через $minutes мин.", "Will stop in $minutes min") })
-        dozing()
+        sleepSong = null; sleepEnd = Long.MAX_VALUE
+        if (minutes == 0 && remote.connected) remote.flow { flow = it; if (sleep == 0L) watchSleep() }
+        watchSleep()
     }
-    private fun dozing() {
+    private fun watchSleep() {
         sleeping?.cancel()
         val at = sleep ?: return
-        val left = if (at > 0) at - clock() else if (now.playing) (now.track ?: return).ms - now.position(clock()) - 500 else return
-        sleeping = scope.launch { delay(left); sleep = null; if (now.playing) playPause() }
+        var left = at - clock() - DOZE
+        if (at == 0L) {
+            val track = now.track ?: return
+            val mix = if (away == null && !onDisk) flow else if (away != null) 12_000 else 0 // nobody tells how another device goes on
+            if (sleepSong != null && track.uri != sleepSong && flowedOver(clock(), sleepEnd, mix)) return doze(0)
+            sleepSong = track.uri
+            if (!now.playing) { sleepEnd = Long.MAX_VALUE; return }
+            sleepEnd = clock() + track.ms - now.position(clock())
+            left = untilDoze(now.position(clock()), track.ms, if (away == null && !onDisk) flow else 0)
+        }
+        sleeping = scope.launch { delay(left); doze(if (at == 0L) DOZE_END else DOZE) }
+    }
+    /** The sound of the phone goes slowly, then it is a pause as any other, and the volume is as before. 0: at once. */
+    private fun doze(ms: Long) {
+        sleep = null
+        if (!now.playing) return
+        val music = android.media.AudioManager.STREAM_MUSIC
+        val full = audio.getStreamVolume(music)
+        dozing = scope.launch {
+            var set = full
+            try {
+                if (ms > 0 && away == null) for (step in full - 1 downTo 0) {
+                    delay(ms / full)
+                    if (!now.playing) return@launch
+                    if (audio.getStreamVolume(music) != set) break // the user has turned it, then it stays theirs
+                    runCatching { audio.setStreamVolume(music, step, 0) }; set = step
+                }
+                if (!now.playing) return@launch
+                playPause()
+                if (ms == 0L) seek(0) // the next one has only just begun
+                say(tr("Музыка выключена по таймеру. Спокойной ночи", "The timer turned the music off. Good night"))
+                delay(700) // the Spotify app is silent by then
+            } finally { if (set != full && audio.getStreamVolume(music) == set) runCatching { audio.setStreamVolume(music, full, 0) } }
+        }
     }
 
     /** `from` is the list in which the song was touched. */
@@ -1069,7 +1107,7 @@ class Core(private val context: Context, private val places: Places, private val
     val pulse = Pulse { level -> scope.launch { hear(level) } }
     private fun hear(level: Float) {
         val track = now.track?.takeIf { !it.local && it.ms > 0 } ?: return
-        if (!now.playing || away != null || onDisk || expected != null) return
+        if (dozing?.isActive == true || !now.playing || away != null || onDisk || expected != null) return
         val ear = ear ?: return lookHeard()
         // the sound is measured over the last half of a second and is louder in its moments; with Bluetooth the phone's own volume changes nothing here
         ear.hear(now.position(clock()) - 300, level - volume()); earNew = true; if (clock() - earAt > 10_000) { earAt = clock(); keepHeard() }

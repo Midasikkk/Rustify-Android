@@ -58,5 +58,6 @@ private class FakeRemote(places: Places) : Remote {
     override fun repeat(mode: Repeat) { steer("PUT", "repeat?state=" + when (mode) { Repeat.Off -> "off"; Repeat.One -> "track"; Repeat.All -> "context" }) }
     override fun queue(uri: String) { steer("POST", "queue?uri=$uri") }
     override fun here() {}
+    override fun flow(tell: (Long) -> Unit) { line.execute { runCatching { api.call("GET", "/flow")["flow"].num }.getOrNull()?.let { hand.post { tell(it) } } } }
     override fun order(uri: String, tell: (List<String>) -> Unit) { line.execute { runCatching { api.list(uri, null, "").tracks.map { it.uri } }.getOrNull()?.let { hand.post { tell(it) } } } }
 }

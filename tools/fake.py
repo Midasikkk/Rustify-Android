@@ -7,6 +7,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from PIL import Image, ImageDraw
 
 HERE = "http://127.0.0.1:8990"
+# --flow 6000: songs flow into each other, the next one begins so many milliseconds before the end, as with the crossfade of Spotify
+FLOW = int(sys.argv[sys.argv.index("--flow") + 1]) if "--flow" in sys.argv else 0
 NAMES = ["Полночный трамвай", "Записано на кухне", "Маяк", "Paper Planets", "Снег в наушниках", "Slow Motion Rain", "Дом у воды", "Над облаками", "Тёплый свет", "Northern Line (Extended Night Version)", "Две минуты до лета", "Glass Harbour"]
 BANDS = ["Северный ветер", "Low Tide", "Тихий час", "Anna & The Lamps"]
 LONG = 129000
@@ -39,7 +41,7 @@ def now():
     with lock:
         ms = P["ms"] + ((time.time() - P["since"]) * 1000 if P["playing"] else 0)
         s = song(P["line"][P["at"]])
-        if ms >= s["duration_ms"]: move(1); return now()
+        if ms >= s["duration_ms"] - FLOW: move(1); return now()
         return s, int(ms)
 def put(ms): P["ms"], P["since"] = ms, time.time()
 def move(by):
@@ -143,6 +145,7 @@ class Spotify(BaseHTTPRequestHandler):
         elif p in ("/get", "/search/lyrics"): out = {"duration": float(q["duration"]), "hasWordSync": True, "lyricsfile": lyricsfile()}
         elif p == "/search/artist": out = {"data": [{"id": 1, "name": q["q"], "nb_fan": 1}]}
         elif p == "/artist/1/related": out = {"data": [{"name": b} for b in BANDS + ["Mira", "Second Moon"]]}
+        elif p == "/flow": out = {"flow": FLOW}
         elif p == "/releases/latest": out = NEWEST
         elif p == "/new.apk": out, kind = open(sys.argv[-1], "rb").read(), "application/vnd.android.package-archive"
         elif p == "/friends": out = friends(json.loads(raw)) if raw else None; code = 200 if raw else 404

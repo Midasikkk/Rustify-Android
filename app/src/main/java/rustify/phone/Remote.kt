@@ -26,6 +26,8 @@ interface Remote {
     fun here()
     /** The songs of a playlist in the order in which the Spotify app counts its rows: the user chooses it there. It tells the first 350. */
     fun order(uri: String, tell: (List<String>) -> Unit)
+    /** How long the songs flow into each other there, in milliseconds. */
+    fun flow(tell: (Long) -> Unit)
 }
 
 /** Spotify's own window in which the user lets this program control it. Android does not let Spotify open it by itself from the background. */
@@ -87,5 +89,6 @@ class SpotifyRemote(private val context: Context) : Remote {
     override fun repeat(mode: Repeat) { remote?.playerApi?.setRepeat(when (mode) { Repeat.Off -> Mode.OFF; Repeat.One -> Mode.ONE; Repeat.All -> Mode.ALL }) }
     override fun queue(uri: String) { remote?.playerApi?.queue(uri) }
     override fun here() { remote?.connectApi?.connectSwitchToLocalDevice() }
+    override fun flow(tell: (Long) -> Unit) { remote?.playerApi?.crossfadeState?.setResultCallback { tell(if (it.isEnabled) it.duration.toLong() else 0) } }
     override fun order(uri: String, tell: (List<String>) -> Unit) { remote?.contentApi?.getChildrenOfItem(ListItem(uri, uri, null, "", "", false, true), 500, 0)?.setResultCallback { all -> tell(all.items.map { it.uri }) } }
 }
