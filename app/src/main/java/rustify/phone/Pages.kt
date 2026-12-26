@@ -164,7 +164,7 @@ private fun LazyListScope.shelf(core: Core, name: String, cards: List<Card>) { i
                 shelf(core, tr("Плейлисты", "Playlists"), f.lists)
                 shelf(core, tr("Подкасты", "Podcasts"), f.shows)
                 if (core.searching && f.tracks.isEmpty()) item("wait") { Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { Waits() } }
-                else if (!core.searching && f.words.isNotEmpty() && f.tracks.isEmpty() && f.artists.isEmpty() && f.lists.isEmpty()) item("none") { Words(tr("Ничего не нашлось", "Nothing found"), 16, Modifier.fillMaxWidth().padding(40.dp), paint.sub, align = TextAlign.Center) }
+                else if (!core.searching && f.words.isNotEmpty() && f.tracks.isEmpty() && f.artists.isEmpty() && f.albums.isEmpty() && f.lists.isEmpty() && f.shows.isEmpty()) item("none") { Words(tr("Ничего не нашлось", "Nothing found"), 16, Modifier.fillMaxWidth().padding(40.dp), paint.sub, align = TextAlign.Center) }
             }
         }
     }
