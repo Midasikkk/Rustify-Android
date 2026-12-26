@@ -15,5 +15,6 @@
     <style name="Night.Galaxy"><item name="android:windowSplashScreenBackground">#581D9C</item></style>
     <style name="Night.Orange"><item name="android:windowSplashScreenBackground">#73481C</item></style>
     <style name="Night.Sky"><item name="android:windowSplashScreenBackground">#408BCE</item></style>
+    <style name="Night.Violet"><item name="android:windowSplashScreenBackground">#1B0C2E</item></style>
     <style name="Night.Sunrise"><item name="android:windowSplashScreenBackground">#FB7541</item></style>
 </resources>

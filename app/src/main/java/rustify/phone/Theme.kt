@@ -51,13 +51,14 @@ val THEMES = listOf(
     Theme("orange", "Апельсин", "Orange", 0x000000, 0xe69138, 0xffffff, 0xffffff, 0xfbe39b, 0xc37728, 0xffc07a),
     Theme("sky", "Небо", "Sky", 0x1e48a9, 0x62cff4, 0xffffff, 0x040a18, 0xfff3c4, 0x6b94f5, 0xffffff),
     Theme("sunrise", "Рассвет", "Sunrise", 0xffae41, 0xf83d41, 0xffffff, 0xe0e0e0, 0xfff3c4, 0xc49c48, 0xffe08a),
+    Theme("violet", "Фиалка", "Violet", 0x000000, 0x36175c, 0xffffff, 0xb8b2c4, 0xd3bcff, 0x0c0218, 0xb48cf0),
 )
 
 /** The starting window whose colour is the nearest to the middle of this sky; Android wants a ready style for it. */
 fun startOf(theme: Theme): Int {
     fun Theme.middle(at: Int) = (skyTop shr at and 255) + (skyBottom shr at and 255)
     return when (THEMES.minBy { ready -> listOf(16, 8, 0).sumOf { val far = ready.middle(it) - theme.middle(it); far * far } }.key) {
-        "candy" -> R.style.Night_Candy; "forest" -> R.style.Night_Forest; "galaxy" -> R.style.Night_Galaxy; "orange" -> R.style.Night_Orange; "sky" -> R.style.Night_Sky; "sunrise" -> R.style.Night_Sunrise
+        "candy" -> R.style.Night_Candy; "forest" -> R.style.Night_Forest; "galaxy" -> R.style.Night_Galaxy; "orange" -> R.style.Night_Orange; "sky" -> R.style.Night_Sky; "sunrise" -> R.style.Night_Sunrise; "violet" -> R.style.Night_Violet
         else -> R.style.Night
     }
 }
