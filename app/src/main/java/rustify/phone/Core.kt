@@ -236,7 +236,7 @@ class Core(private val context: Context, private val places: Places, private val
         api.signOut(); remote.close(); linked = false; signedIn = false; secrets = secrets.copy(refresh = "")
         val now = secrets
         scope.launch { io { store.keep(now); store.forget() } }
-        albums = null; followed = null; shows = null; episodeAt = null; mate = null; keeping?.cancel(); me = Card(); cards = emptyList(); shelves = Shelves(); lists.clear(); artists.clear(); tops = emptyMap(); saved.clear(); found = Found(); discs.clear(); numbers.clear(); this.now = Now()
+        albums = null; followed = null; shows = null; episodeAt = null; mate = null; keeping?.cancel(); me = Card(); cards = emptyList(); shelves = Shelves(); lists.clear(); artists.clear(); tops = emptyMap(); saved.clear(); found = Found(); opened = emptyList(); discs.clear(); numbers.clear(); this.now = Now()
         asked.clear(); liked = null; likedAt = 0
         pages.clear(); pages += Page.Home; playerOpen = false
     }
@@ -246,6 +246,8 @@ class Core(private val context: Context, private val places: Places, private val
     // --- pages
 
     fun go(page: Page) {
+        // whatever of the search results is opened, by a tile or by the menu of a song
+        if (pages.last() == Page.Search && !playerOpen) when (page) { is Page.Artist -> page.uri; is Page.ListOf -> page.uri; else -> null }?.let { found.card(it) }?.let { remember(Opened(it)) }
         playerOpen = false; sheet = null; moving = null; picks = null
         if (pages.last() == page) return
         if (page is Page.Home || page is Page.Search || page is Page.Library || page is Page.Profile) { pages.clear(); if (page != Page.Home) pages += Page.Home }
@@ -287,8 +289,13 @@ class Core(private val context: Context, private val places: Places, private val
         keep(list.copy(tracks = list.tracks.map { if (it.uri == track.uri) it.copy(heard = heard) else it }))
     }
     /** Words that led to something are kept. */
-    fun searched() { val words = found.words.ifBlank { return }; change(settings.copy(searched = (listOf(words) + settings.searched.filter { !same(it, words) }).take(10))) }
-    fun forget(words: String) = change(settings.copy(searched = settings.searched - words))
+    /** What was opened or played from the search, the newest first. */
+    var opened by mutableStateOf(store.read("opened", ListSerializer(Opened.serializer())) ?: emptyList()); private set
+    private fun opened(new: List<Opened>) { opened = new; scope.launch { io { store.keep("opened", ListSerializer(Opened.serializer()), new) } } }
+    fun remember(one: Opened) = opened(remembered(opened, one))
+    fun unremember(uri: String) = opened(opened.filter { it.card.uri != uri })
+    fun forgetOpened() = opened(emptyList())
+    fun reopen(one: Opened) { remember(one); val track = one.track; if (track != null) play(track, null, listOf(track)) else openCard(one.card) }
     fun openCard(card: Card) { if (card.uri.startsWith(RELEASE)) openRelease(card) else go(if (card.round) Page.Artist(card.uri) else Page.ListOf(card.uri)) }
     private fun openRelease(card: Card) { ask("release") {
         val artist = card.uri.removePrefix(RELEASE).substringBefore('\n')

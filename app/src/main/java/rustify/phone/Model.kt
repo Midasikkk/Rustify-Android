@@ -147,3 +147,13 @@ fun fill(tracks: List<Track>, known: Iterable<Track>): List<Track> {
     val full = known.filter { !it.bare && it.cover.isNotEmpty() }.associateBy { it.uri }
     return tracks.map { t -> if (t.bare) full[t.uri]?.copy(playable = t.playable, addedAt = "", addedBy = "") ?: t else t }
 }
+
+/** One thing that was opened or played from the search; a song is kept whole, so that it can be played again. */
+@Serializable @Immutable data class Opened(val card: Card, val track: Track? = null)
+fun Track.opened() = Opened(Card(uri, name, by, cover), this)
+/** It moves to the front of the last ones, which are few and each there once. */
+fun remembered(all: List<Opened>, one: Opened) = (listOf(one) + all.filter { it.card.uri != one.card.uri }).take(10)
+/** How a result looks among the last ones: also an artist or an album that is only named by a song of the results. */
+fun Found.card(uri: String): Card? = (artists + albums + lists + shows).find { it.uri == uri } ?: tracks.firstNotNullOfOrNull { t ->
+    if (t.album.uri == uri) Card(uri, t.album.name, cover = t.cover) else t.artists.find { it.uri == uri }?.let { Card(uri, it.name, cover = t.cover, round = true) }
+}

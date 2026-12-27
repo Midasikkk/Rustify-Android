@@ -155,11 +155,15 @@ private fun LazyListScope.shelf(core: Core, name: String, cards: List<Card>) { i
         LaunchedEffect(f.words) { state.scrollToItem(0) }
         LazyColumn(Modifier.fillMaxSize(), state, PaddingValues(bottom = LocalBelow.current + 16.dp)) {
             if (words.isBlank()) {
-                if (core.settings.searched.isNotEmpty()) { item("before") { Head(tr("История поиска", "Search history")) }; items(core.settings.searched, { "w $it" }) { w -> Row(Modifier.animateItem().fillMaxWidth().tap(0.98f) { words = w; core.search(w) }.padding(start = 20.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) { Ico(Icons.clock, 20.dp, paint.sub); Words(w, 16, Modifier.weight(1f).padding(start = 16.dp)); Press(Icons.cross, tr("Забыть", "Forget"), 16.dp, paint.sub) { core.forget(w) } } } }
+                if (core.opened.isNotEmpty()) {
+                    item("before") { Head(tr("Недавние поиски", "Recent searches")) }
+                    items(core.opened, { "o " + it.card.uri }, { "opened" }) { o -> Box(Modifier.animateItem()) { OpenedRow(core, o) { keys?.hide(); core.reopen(o) } } }
+                    item("forget") { Box(Modifier.padding(16.dp, 8.dp)) { Pill(tr("Очистить недавние", "Clear recent searches")) { core.forgetOpened() } } }
+                }
                 item("lists") { Head(tr("Твои плейлисты", "Your playlists")) }; items(core.cards.take(12), { it.uri }) { CardRow(core, it) } }
             else {
                 if (f.artists.isNotEmpty()) item("artists") { LazyRow(Modifier.padding(vertical = 10.dp), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) { items(f.artists.take(6), { it.uri }) { Tile(core, it, 92.dp) } } }
-                items(f.tracks, { "song " + it.uri }, { "song" }) { t -> Song(core, t, have = have[t.uri]) { keys?.hide(); core.searched(); core.play(t, null, f.tracks) } }
+                items(f.tracks, { "song " + it.uri }, { "song" }) { t -> Song(core, t, have = have[t.uri]) { keys?.hide(); core.remember(t.opened()); core.play(t, null, f.tracks) } }
                 shelf(core, tr("Альбомы", "Albums"), f.albums)
                 shelf(core, tr("Плейлисты", "Playlists"), f.lists)
                 shelf(core, tr("Подкасты", "Podcasts"), f.shows)
@@ -173,6 +177,12 @@ private fun LazyListScope.shelf(core: Core, name: String, cards: List<Card>) { i
 @Composable private fun CardRow(core: Core, card: Card) = Row(Modifier.fillMaxWidth().tap(0.98f, if (card.round || card.uri == LIKED || card.uri == MINE) null else ({ core.about(card.uri) })) { core.openCard(card) }.padding(16.dp, 7.dp), verticalAlignment = Alignment.CenterVertically) {
     CardCover(card, 56.dp)
     Column(Modifier.weight(1f).padding(start = 14.dp)) { Words(card.title, 16); if (card.below.isNotEmpty()) Words(card.below, 13, color = paint.sub) }
+}
+@Composable private fun OpenedRow(core: Core, o: Opened, open: () -> Unit) = Row(Modifier.fillMaxWidth().tap(0.98f) { open() }.padding(start = 16.dp, top = 6.dp, end = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    val kind = when (o.card.uri.split(':').getOrNull(1)) { "track" -> tr("Трек", "Song"); "episode" -> tr("Выпуск", "Episode"); "album" -> tr("Альбом", "Album"); "artist" -> tr("Исполнитель", "Artist"); "show" -> tr("Подкаст", "Podcast"); else -> tr("Плейлист", "Playlist") }
+    CardCover(o.card, 52.dp)
+    Column(Modifier.weight(1f).padding(start = 14.dp)) { Words(o.card.title, 16); Words(if (o.card.below.isEmpty()) kind else "$kind • ${o.card.below}", 13, color = paint.sub) }
+    Press(Icons.cross, tr("Убрать", "Remove"), 16.dp, paint.sub) { core.unremember(o.card.uri) }
 }
 @Composable private fun Library(core: Core) {
   var tab by rememberSaveable { mutableIntStateOf(0) }

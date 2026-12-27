@@ -15,7 +15,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 @Serializable
-data class Settings(val client: String = "", val english: Boolean? = null, val theme: String = "night", val friends: Boolean = false, val shown: Boolean = true, val ring: Boolean? = null, val around: Around = Around.Glow, val themes: List<Theme> = emptyList(), val orders: Map<String, Order> = emptyMap(), val searched: List<String> = emptyList(), val start: String = "home",
+data class Settings(val client: String = "", val english: Boolean? = null, val theme: String = "night", val friends: Boolean = false, val shown: Boolean = true, val ring: Boolean? = null, val around: Around = Around.Glow, val themes: List<Theme> = emptyList(), val orders: Map<String, Order> = emptyMap(), val start: String = "home",
     /** Which [WebApi.GRANT] the last sign-in was. */
     val grant: Int = 0,
     /** What stands under the lines of the lyrics. */
@@ -43,7 +43,7 @@ class Store(context: Context) {
         new.writeText(json.encodeToString(kind, value)); new.renameTo(file)
     } }
     fun named(folder: String, uri: String) = "$folder/" + MessageDigest.getInstance("SHA-256").digest(uri.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
-    fun forget() { listOf("lists", "rows").forEach { File(home, it).deleteRecursively() }; listOf("me", "cards", "shelves", "last").forEach { File(home, it).delete() } }
+    fun forget() { listOf("lists", "rows").forEach { File(home, it).deleteRecursively() }; listOf("me", "cards", "shelves", "last", "opened").forEach { File(home, it).delete() } }
     fun has(name: String) = File(home, name).exists()
     fun drop(name: String) { File(home, name).delete() }
     /** Only the newest files stay. */
