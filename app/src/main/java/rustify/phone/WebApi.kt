@@ -128,17 +128,19 @@ class WebApi(private val http: OkHttpClient, private val at: Places, private var
     }
     private fun get(path: String) = call("GET", path)
 
-    /** All rows of a list that comes in pages. */
-    private fun rows(path: String, page: Int): List<JsonElement> {
+    /** All rows of a list that comes in pages. `version` changes with the list, where Spotify tells one: what was read of another version is of no use. */
+    private fun rows(path: String, page: Int, version: String = ""): List<JsonElement> {
         // a library of thousands of songs takes hundreds of requests: what was read before something failed is not asked for again
         val file = half?.let { File(it, path.replace(Regex("[^A-Za-z0-9]"), "_")) }
-        val kept = file?.let { runCatching { Json.parseToJsonElement(it.readText()) }.getOrNull() }
+        // without a version only a fresh half is trusted: a list can change and keep its length
+        val fresh = if (version.isEmpty()) 3_600_000L else 2 * 86_400_000L
+        val kept = file?.takeIf { System.currentTimeMillis() - it.lastModified() < fresh }?.let { runCatching { Json.parseToJsonElement(it.readText()) }.getOrNull() }?.takeIf { it["version"].str == version }
         val rows = kept?.get("rows").list.toMutableList()
         var before = kept?.get("total")?.num
         var total = before ?: 0L
         while (true) {
             val answer = try { patient("$path${if ('?' in path) '&' else '?'}limit=$page&offset=${rows.size}") } catch (e: ApiError) {
-                if (file != null && rows.isNotEmpty()) runCatching { file.parentFile?.mkdirs(); file.writeText(buildJsonObject { put("total", total); put("rows", JsonArray(rows)) }.toString()) }
+                if (file != null && rows.isNotEmpty() && signedIn) /* not after a sign-out in the meantime */ runCatching { file.parentFile?.mkdirs(); file.writeText(buildJsonObject { put("version", version); put("total", total); put("rows", JsonArray(rows)) }.toString()) }
                 throw e
             }
             total = answer["total"].num
@@ -223,7 +225,7 @@ class WebApi(private val http: OkHttpClient, private val at: Places, private var
             val snapshot = "$total ${first["items"][0]["added_at"].str}"
             if (old != null && old.snapshot == snapshot) return old
             val top = first["items"].list.map(::row)
-            return Tracks(LIKED, "Любимые треки", "Плейлист", mine = true, snapshot = snapshot, tracks = joined(top, total, old?.tracks ?: emptyList()) ?: rows("/me/tracks", 50).map(::row))
+            return Tracks(LIKED, "Любимые треки", "Плейлист", mine = true, snapshot = snapshot, tracks = joined(top, total, old?.tracks ?: emptyList()) ?: rows("/me/tracks", 50, snapshot).map(::row))
         }
         if (":album:" in uri) {
             val album = get("/albums/$id")
@@ -260,7 +262,7 @@ class WebApi(private val http: OkHttpClient, private val at: Places, private var
     private fun playlist(uri: String, id: String, old: Tracks?, me: String): Tracks {
         val about = get("/playlists/$id?fields=name,description,collaborative,owner(id,display_name),images,snapshot_id")
         val snapshot = about["snapshot_id"].str
-        val tracks = old?.takeIf { snapshot.isNotEmpty() && it.snapshot == snapshot }?.tracks ?: rows("/playlists/$id/items", 100).map(::row)
+        val tracks = old?.takeIf { snapshot.isNotEmpty() && it.snapshot == snapshot }?.tracks ?: rows("/playlists/$id/items", 100, snapshot).map(::row)
         return Tracks(uri, about["name"].str, "Плейлист", about["description"].str, image(about["images"], 300), about["owner"]["display_name"].str, about["owner"]["id"].str == me || about["collaborative"].yes, snapshot, tracks)
     }
     /** A list that Spotify has made itself, with its first songs as its widget shows them to everybody. */

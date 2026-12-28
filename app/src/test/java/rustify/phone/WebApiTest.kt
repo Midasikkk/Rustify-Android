@@ -182,7 +182,14 @@ class WebApiTest {
         clock += 5000
         assertEquals(listOf("spotify:album:1", "spotify:album:2"), api.albums().map { it.uri })
         assertEquals(2, asked.count { "offset=0" in it }) // once failed for a moment, once read
-        assertEquals(0, folder.list()!!.size); folder.deleteRecursively()
+        assertEquals(0, folder.list()!!.size)
+        // a half of another version of the list, or an old one without a version, is thrown away
+        val half = java.io.File(folder, "_me_albums")
+        for ((version, age) in listOf("old" to 0L, "" to 7_200_000L)) {
+            half.writeText("""{"version":"$version","total":2,"rows":[{"album":{"uri":"spotify:album:9","name":"Z"}}]}"""); half.setLastModified(System.currentTimeMillis() - age)
+            assertEquals(listOf("spotify:album:1", "spotify:album:2"), api.albums().map { it.uri })
+        }
+        folder.deleteRecursively()
     }
 
     @Test fun `without a net it says so`() { val api = api { _, _ -> 200 to "" }; server!!.stop(0); assertThrows(ApiError.Offline::class.java) { api.me() }; server = null }
