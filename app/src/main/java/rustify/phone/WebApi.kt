@@ -5,6 +5,7 @@ import kotlinx.serialization.json.*
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
 import java.io.IOException
 import java.net.ServerSocket
 import java.net.URLDecoder
@@ -56,8 +57,11 @@ class WebApi(private val http: OkHttpClient, private val at: Places, private var
     private var until = 0L
     private val spent = ConcurrentHashMap<String, Long>()
 
+    /** Where the rows of a long list wait that could not be read to its end; null: they do not. */
+    var half: File? = null
+
     val signedIn get() = refresh.isNotEmpty()
-    fun signOut() = synchronized(lock) { refresh = ""; token = ""; until = 0 }
+    fun signOut() = synchronized(lock) { refresh = ""; token = ""; until = 0; half?.deleteRecursively(); Unit }
 
     private fun token(): String = synchronized(lock) {
         if (until > clock()) return token
@@ -101,7 +105,7 @@ class WebApi(private val http: OkHttpClient, private val at: Places, private var
         }
         if (code.isNullOrEmpty()) throw ApiError.SignIn()
         val answer = exchange(FormBody.Builder().add("grant_type", "authorization_code").add("code", code!!).add("redirect_uri", REDIRECT).add("client_id", newClient).add("code_verifier", secret).build())
-        synchronized(lock) { client = newClient; spent.clear(); accept(answer) }
+        synchronized(lock) { client = newClient; spent.clear(); half?.deleteRecursively(); accept(answer) } // another app of Spotify may have a limit of its own, another account other lists
     }
 
     fun call(method: String, path: String, body: JsonElement? = null): JsonElement {
@@ -126,13 +130,33 @@ class WebApi(private val http: OkHttpClient, private val at: Places, private var
 
     /** All rows of a list that comes in pages. */
     private fun rows(path: String, page: Int): List<JsonElement> {
-        val rows = mutableListOf<JsonElement>()
+        // a library of thousands of songs takes hundreds of requests: what was read before something failed is not asked for again
+        val file = half?.let { File(it, path.replace(Regex("[^A-Za-z0-9]"), "_")) }
+        val kept = file?.let { runCatching { Json.parseToJsonElement(it.readText()) }.getOrNull() }
+        val rows = kept?.get("rows").list.toMutableList()
+        var before = kept?.get("total")?.num
+        var total = before ?: 0L
         while (true) {
-            val answer = get("$path${if ('?' in path) '&' else '?'}limit=$page&offset=${rows.size}")
+            val answer = try { patient("$path${if ('?' in path) '&' else '?'}limit=$page&offset=${rows.size}") } catch (e: ApiError) {
+                if (file != null && rows.isNotEmpty()) runCatching { file.parentFile?.mkdirs(); file.writeText(buildJsonObject { put("total", total); put("rows", JsonArray(rows)) }.toString()) }
+                throw e
+            }
+            total = answer["total"].num
+            // the list has changed meanwhile, the places of its rows too: from the beginning
+            val old = before; before = null
+            if (old != null && old != total) { rows.clear(); continue }
             val items = answer["items"].list
             rows += items
-            if (items.isEmpty() || rows.size >= answer["total"].num) return rows
+            if (items.isEmpty() || rows.size >= total) { file?.delete(); return rows }
         }
+    }
+    /** A short failure of the net or of Spotify does not end the reading of a long list. */
+    private fun patient(path: String): JsonElement {
+        for (wait in listOf(1000L, 3000L)) try { return get(path) } catch (e: ApiError) {
+            if (e !is ApiError.Offline && !(e is ApiError.Http && e.code in 500..504)) throw e
+            Thread.sleep(wait)
+        }
+        return get(path)
     }
 
     /** The account: `uri` is its id, `below` the large picture. */

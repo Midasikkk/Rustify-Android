@@ -173,5 +173,17 @@ class WebApiTest {
         assertTrue(asked.any { "type=album&limit=10&offset=10" in it })
     }
 
+    @Test fun `a long list goes on where it stopped`() {
+        val folder = java.nio.file.Files.createTempDirectory("half").toFile()
+        fun page(n: Int) = 200 to """{"total":2,"items":[{"album":{"uri":"spotify:album:$n","name":"A$n"}}]}"""
+        val api = api { what, n -> if ("offset=0" in what) { if (n == 1) 503 to "" else page(1) } else if (n == 1) 429 to "QUOTA_EXCEEDED" else page(2) }
+        api.half = folder
+        assertTrue(runCatching { api.albums() }.exceptionOrNull() is ApiError.Quota)
+        clock += 5000
+        assertEquals(listOf("spotify:album:1", "spotify:album:2"), api.albums().map { it.uri })
+        assertEquals(2, asked.count { "offset=0" in it }) // once failed for a moment, once read
+        assertEquals(0, folder.list()!!.size); folder.deleteRecursively()
+    }
+
     @Test fun `without a net it says so`() { val api = api { _, _ -> 200 to "" }; server!!.stop(0); assertThrows(ApiError.Offline::class.java) { api.me() }; server = null }
 }

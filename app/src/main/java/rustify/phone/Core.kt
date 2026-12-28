@@ -53,7 +53,7 @@ class Core(private val context: Context, private val places: Places, private val
     val http: OkHttpClient = OkHttpClient.Builder().callTimeout(25, TimeUnit.SECONDS).build()
 
     var settings by mutableStateOf(store.read("settings", Settings.serializer()) ?: Settings()); private set
-    internal val api = WebApi(http, places, settings.client, secrets.refresh) { fresh -> scope.launch { secrets = secrets.copy(refresh = fresh); val now = secrets; io { store.keep(now) } } }
+    internal val api = WebApi(http, places, settings.client, secrets.refresh) { fresh -> scope.launch { secrets = secrets.copy(refresh = fresh); val now = secrets; io { store.keep(now) } } }.also { it.half = java.io.File(context.filesDir, "half") }
 
     var signedIn by mutableStateOf(api.signedIn); private set
     var signing by mutableStateOf(false); private set

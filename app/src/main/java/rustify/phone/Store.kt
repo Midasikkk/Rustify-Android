@@ -43,7 +43,7 @@ class Store(context: Context) {
         new.writeText(json.encodeToString(kind, value)); new.renameTo(file)
     } }
     fun named(folder: String, uri: String) = "$folder/" + MessageDigest.getInstance("SHA-256").digest(uri.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
-    fun forget() { listOf("lists", "rows").forEach { File(home, it).deleteRecursively() }; listOf("me", "cards", "shelves", "last", "opened").forEach { File(home, it).delete() } }
+    fun forget() { listOf("lists", "rows", "half").forEach { File(home, it).deleteRecursively() }; listOf("me", "cards", "shelves", "last", "opened").forEach { File(home, it).delete() } }
     fun has(name: String) = File(home, name).exists()
     fun drop(name: String) { File(home, name).delete() }
     /** Only the newest files stay. */
