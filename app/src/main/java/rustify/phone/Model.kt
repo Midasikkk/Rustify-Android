@@ -63,7 +63,14 @@ data class Shelves(
     }
 }
 
-@Immutable data class Found(val words: String = "", val tracks: List<Track> = emptyList(), val artists: List<Card> = emptyList(), val albums: List<Card> = emptyList(), val lists: List<Card> = emptyList(), val shows: List<Card> = emptyList())
+@Immutable data class Found(val words: String = "", val tracks: List<Track> = emptyList(), val artists: List<Card> = emptyList(), val albums: List<Card> = emptyList(), val lists: List<Card> = emptyList(), val shows: List<Card> = emptyList(),
+    /** From where Spotify has more, 0 for no more: of songs, artists, albums, playlists, podcasts. Not the number that is shown, some come empty. */
+    val more: List<Int> = List(5) { 0 })
+/** The kinds of results as Spotify names them, in the order of [Found.more]. */
+val KINDS = listOf("track", "artist", "album", "playlist", "show")
+/** With the further ones of one kind; what comes twice is kept once. */
+fun Found.plus(new: Found, kind: Int) = copy(tracks = (tracks + new.tracks).distinctBy { it.uri }, artists = (artists + new.artists).distinctBy { it.uri }, albums = (albums + new.albums).distinctBy { it.uri },
+    lists = (lists + new.lists).distinctBy { it.uri }, shows = (shows + new.shows).distinctBy { it.uri }, more = more.mapIndexed { n, from -> if (n == kind) new.more[n] else from })
 /** An artist: their songs that are heard most, and their albums. */
 @Immutable data class Band(val card: Card, val songs: List<Track> = emptyList(), val albums: List<Card> = emptyList())
 @Immutable data class Tops(val artists: List<Card> = emptyList(), val tracks: List<Track> = emptyList())

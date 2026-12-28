@@ -61,7 +61,7 @@ val LocalBelow = compositionLocalOf { 0.dp }
     val lit0 = paint.button
     Box { if (pulled) Ico(Icons.addqueue, 24.dp, lit0, Modifier.align(Alignment.CenterStart).padding(start = 18.dp).graphicsLayer { alpha = (pull.value / 60.dp.toPx()).coerceIn(0f, 1f); scaleX = 0.7f + 0.3f * alpha; scaleY = scaleX })
     Row(Modifier.fillMaxWidth().graphicsLayer { translationX = pull.value }.draggable(rememberDraggableState { scope.launch { pull.snapTo((pull.value + it * 0.7f).coerceIn(0f, 260f)) } }, Orientation.Horizontal, enabled = track.uri.startsWith("spotify:track:") || track.local, onDragStopped = { if (pull.value > 60.dp.toPx(density)) core.addToQueue(track); pull.animateTo(0f, spring(0.8f, 500f)) })
-        .tap(0.98f, { core.menu(track, from) }, run).padding(16.dp, 7.dp).then(if (core.can(track)) Modifier else Modifier.graphicsLayer { alpha = 0.45f }), verticalAlignment = Alignment.CenterVertically) {
+        .tap(0.98f, { core.menu(track, from) }, run).padding(16.dp, 7.dp).then(if (core.can(track) && !core.blocked(track)) Modifier else Modifier.graphicsLayer { alpha = 0.45f }), verticalAlignment = Alignment.CenterVertically) {
         Cover(track.cover, 46.dp)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Words(track.name, 16, color = if (lit) paint.button else paint.text, weight = if (lit) FontWeight.SemiBold else FontWeight.Normal)
@@ -152,7 +152,7 @@ private fun LazyListScope.shelf(core: Core, name: String, cards: List<Card>) { i
         Field(words, { words = it; core.search(it) }, tr("Что хочешь включить?", "What do you want to play?"), Modifier.padding(16.dp, 8.dp).fillMaxWidth(), Icons.search) { keys?.hide() }
         val state = rememberLazyListState()
         LaunchedEffect(state.isScrollInProgress) { if (state.isScrollInProgress) keys?.hide() }
-        LaunchedEffect(f.words) { state.scrollToItem(0) }
+        LaunchedEffect(f.words, core.only) { state.scrollToItem(0) }
         LazyColumn(Modifier.fillMaxSize(), state, PaddingValues(bottom = LocalBelow.current + 16.dp)) {
             if (words.isBlank()) {
                 if (core.opened.isNotEmpty()) {
@@ -162,13 +162,21 @@ private fun LazyListScope.shelf(core: Core, name: String, cards: List<Card>) { i
                 }
                 item("lists") { Head(tr("Твои плейлисты", "Your playlists")) }; items(core.cards.take(12), { it.uri }) { CardRow(core, it) } }
             else {
-                if (f.artists.isNotEmpty()) item("artists") { LazyRow(Modifier.padding(vertical = 10.dp), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) { items(f.artists.take(6), { it.uri }) { Tile(core, it, 92.dp) } } }
-                items(f.tracks, { "song " + it.uri }, { "song" }) { t -> Song(core, t, have = have[t.uri]) { keys?.hide(); core.remember(t.opened()); core.play(t, null, f.tracks) } }
-                shelf(core, tr("Альбомы", "Albums"), f.albums)
-                shelf(core, tr("Плейлисты", "Playlists"), f.lists)
-                shelf(core, tr("Подкасты", "Podcasts"), f.shows)
+                val only = core.only
+                val any = f.tracks.isNotEmpty() || f.artists.isNotEmpty() || f.albums.isNotEmpty() || f.lists.isNotEmpty() || f.shows.isNotEmpty()
+                if (any) item("kinds") { Row(Modifier.horizontalScroll(rememberScrollState()).padding(16.dp, 4.dp, 16.dp, 8.dp), Arrangement.spacedBy(8.dp)) {
+                    listOf(tr("Всё", "All"), tr("Треки", "Songs"), tr("Исполнители", "Artists"), tr("Альбомы", "Albums"), tr("Плейлисты", "Playlists"), tr("Подкасты", "Podcasts")).forEachIndexed { n, w -> Pill(w, strong = n == only) { keys?.hide(); core.showOnly(n) } }
+                } }
+                if (only == 0 && f.artists.isNotEmpty()) item("artists") { LazyRow(Modifier.padding(vertical = 10.dp), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) { items(f.artists.take(6), { it.uri }) { Tile(core, it, 92.dp) } } }
+                if (only <= 1) items(f.tracks, { "song " + it.uri }, { "song" }) { t -> Song(core, t, have = have[t.uri]) { keys?.hide(); core.remember(t.opened()); core.play(t, null, f.tracks) } }
+                if (only == 0) {
+                    shelf(core, tr("Альбомы", "Albums"), f.albums)
+                    shelf(core, tr("Плейлисты", "Playlists"), f.lists)
+                    shelf(core, tr("Подкасты", "Podcasts"), f.shows)
+                } else if (only >= 2) items(listOf(f.artists, f.albums, f.lists, f.shows)[only - 2], { "card " + it.uri }) { CardRow(core, it) }
+                if (only > 0 && f.more[only - 1] > 0) item("more") { Box(Modifier.fillMaxWidth().padding(12.dp), Alignment.Center) { Pill(if (core.seeking) tr("Загружаю…", "Loading…") else tr("Показать ещё", "Show more")) { core.moreFound() } } }
                 if (core.searching && f.tracks.isEmpty()) item("wait") { Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { Waits() } }
-                else if (!core.searching && f.words.isNotEmpty() && f.tracks.isEmpty() && f.artists.isEmpty() && f.albums.isEmpty() && f.lists.isEmpty() && f.shows.isEmpty()) item("none") { Words(tr("Ничего не нашлось", "Nothing found"), 16, Modifier.fillMaxWidth().padding(40.dp), paint.sub, align = TextAlign.Center) }
+                else if (!core.searching && f.words.isNotEmpty() && (!any || only > 0 && f.more[only - 1] == 0 && listOf(f.tracks, f.artists, f.albums, f.lists, f.shows)[only - 1].isEmpty())) item("none") { Words(tr("Ничего не нашлось", "Nothing found"), 16, Modifier.fillMaxWidth().padding(40.dp), paint.sub, align = TextAlign.Center) }
             }
         }
     }
@@ -351,9 +359,12 @@ private fun Modifier.drawBehindTop(color: Color, light: State<Float>) = drawBehi
             Row(Modifier.fillMaxWidth()) { Back(core) }
             Cover(about.cover, 180.dp, round = true, icon = Icons.artist)
             Words(about.name, 27, Modifier.padding(16.dp, 14.dp), weight = FontWeight.Bold, align = TextAlign.Center, lines = 2)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Pill(tr("Слушать", "Play"), strong = true, icon = Icons.play) { core.playArtist(uri) }; Pill(tr("Микс", "Mix"), icon = Icons.shuffle) { core.go(Page.ListOf(MIX + uri.substringAfterLast(':'))) } }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Pill(tr("Слушать", "Play"), strong = true, icon = Icons.play) { core.playArtist(uri) }; Pill(tr("Микс", "Mix"), icon = Icons.shuffle) { core.go(Page.ListOf(MIX + uri.substringAfterLast(':'))) }; Pill(tr("Радио", "Radio")) { core.go(Page.ListOf(MIX + uri.substringAfterLast(':') + "+")) } }
             val kept = core.saved[uri] ?: core.followed.orEmpty().any { it.uri == uri }
-            Pill(if (kept) tr("Отписаться", "Unfollow") else tr("Подписаться", "Follow"), Modifier.padding(top = 10.dp), icon = if (kept) Icons.check else Icons.plus) { core.keepCard(about.copy(uri = uri, round = true), !kept) }
+            Row(Modifier.padding(top = 10.dp), Arrangement.spacedBy(10.dp)) {
+                Pill(if (kept) tr("Отписаться", "Unfollow") else tr("Подписаться", "Follow"), icon = if (kept) Icons.check else Icons.plus) { core.keepCard(about.copy(uri = uri, round = true), !kept) }
+                if (uri.startsWith("spotify:artist:")) Pill(if (uri in core.settings.blocked) tr("Снова включать", "Play again") else tr("Не включать", "Don't play"), icon = Icons.cross) { core.block(uri) }
+            }
         } }
         if (songs.isNotEmpty()) { item("songs") { Head(tr("Популярное", "Popular")) }; songs(core, "s", songs, have) }
         item("albums") { Head(tr("Альбомы и синглы", "Albums and singles")) }

@@ -155,9 +155,12 @@ class Spotify(BaseHTTPRequestHandler):
                 elif what == "queue": P["extra"].append(number(q["uri"]))
         elif p == "/search" and q.get("type") == "album": out = {"albums": {"items": [album(n) for n in range(12)]}}
         elif p == "/search":
-            word = q["q"].replace("artist:", "").strip('"').lower(); found = [song(n) for n in range(60) if word in song(n)["name"].lower() or word in song(n)["artists"][0]["name"].lower()][:10]
-            found = found[:2] + [song(9000 + number(s["uri"]) % 12) for s in found[:1]] + found[2:]  # another version of what is in the playlists
-            out = {"tracks": {"items": found}, "artists": {"items": [artist(n) for n in range(4) if word in BANDS[n].lower()] + [{**artist(n), "name": b, "uri": f"spotify:artist:{n:022d}", "id": f"{n:022d}"} for n, b in ((5, "Mira"), (6, "Second Moon")) if word == b.lower()]}, "albums": {"items": [album(n) for n in range(4)] if found else []}, "playlists": {"items": [None] + ([plist(1)] if found else [])}, "shows": {"items": [show(n) for n in range(3) if word in SHOWS[n].lower()]}}
+            word = q["q"].replace("artist:", "").strip('"').lower(); every = [song(n) for n in range(60) if word in song(n)["name"].lower() or word in song(n)["artists"][0]["name"].lower()]
+            at = int(q.get("offset", 0)); found = every[at:at + 10]
+            if not at: found = found[:2] + [song(9000 + number(s["uri"]) % 12) for s in found[:1]] + found[2:]  # another version of what is in the playlists
+            def part(rows): return {"items": rows[at:at + 10], "next": "more" if at + 10 < len(rows) else None}
+            out = {"tracks": {"items": found, "next": "more" if at + 10 < len(every) else None}, "artists": part([artist(n) for n in range(4) if word in BANDS[n].lower()] + [{**artist(n), "name": b, "uri": f"spotify:artist:{n:022d}", "id": f"{n:022d}"} for n, b in ((5, "Mira"), (6, "Second Moon")) if word == b.lower()]), "albums": part([album(n) for n in range(24)] if every else []), "playlists": part([None] + ([plist(1)] if every else [])), "shows": part([show(n) for n in range(3) if word in SHOWS[n].lower()])}
+        elif p.startswith("/tracks/"): out = song(int(ident))
         elif p.startswith("/playlists/") and self.command != "GET":
             n, body = int(ident), json.loads(raw); CHANGED[n] = CHANGED.get(n, 0) + 1
             if self.command == "DELETE": gone = {i["uri"] for i in body["items"]}; LISTS[n] = [r for r in rows(n) if r["item"]["uri"] not in gone]

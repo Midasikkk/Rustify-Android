@@ -69,6 +69,9 @@ import kotlin.math.*
 
 @Composable private fun SongSheet(core: Core, track: Track, from: String?) {
     fun then(run: () -> Unit): () -> Unit = { core.sheet = null; run() }
+    // a long menu scrolls; a short one is still pulled down to close
+    val scroll = rememberScrollState()
+    Column(Modifier.verticalScroll(scroll, scroll.maxValue > 0)) {
     Row(Modifier.padding(20.dp, 4.dp, 20.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) { Cover(track.cover.ifEmpty { track.coverLarge }, 52.dp); Column(Modifier.padding(start = 14.dp)) { Words(track.name, 17, weight = FontWeight.SemiBold); Words(track.by, 13, color = paint.sub); core.playsOf(track.uri).takeIf { it > 0 }?.let { Words(tr("Прослушиваний здесь: ", "Plays on this phone: ") + it, 12, color = paint.button) } } }
     if (track.uri.startsWith("spotify:track:")) {
         val liked = core.saved[track.uri] == true
@@ -83,8 +86,13 @@ import kotlin.math.*
     if (from != null && core.lists[from] != null) Line(Icons.check, tr("Выбрать несколько", "Select several"), run = then { core.pick(from, track) })
     if (track.uri == core.now.track?.uri) { Line(Icons.cut, tr("Пропускать часть трека", "Skip a part of the song")) { core.sheet = Sheet.Cutter }; Line(Icons.clock, tr("Таймер сна", "Sleep timer"), core.sleep != null) { core.sheet = Sheet.Sleep } }
     track.artists.filter { it.uri.startsWith("spotify:artist:") }.take(3).forEach { a -> Line(Icons.artist, a.name, run = then { core.go(Page.Artist(a.uri)) }) }
+    track.artists.firstOrNull()?.uri?.takeIf { it.startsWith("spotify:artist:") }?.let { lead ->
+        if (track.uri.startsWith("spotify:track:")) Line(Icons.shuffle, tr("Радио по треку", "Song radio"), run = then { core.go(Page.ListOf(MIX + lead.substringAfterLast(':') + "+" + track.uri.substringAfterLast(':'))) })
+        Line(Icons.cross, if (lead in core.settings.blocked) tr("Снова включать исполнителя", "Play this artist again") else tr("Не включать этого исполнителя", "Don't play this artist"), run = then { core.block(lead) })
+    }
     if (track.album.uri.startsWith("spotify:album:")) Line(Icons.album, track.album.name, run = then { core.go(Page.ListOf(track.album.uri)) })
     if (track.uri.startsWith("spotify:track:") || track.episode) Line(Icons.link, tr("Поделиться", "Share"), run = then { core.share(track.uri, track.name) })
+    }
 }
 
 @Composable private fun ListSheet(core: Core, uri: String) {

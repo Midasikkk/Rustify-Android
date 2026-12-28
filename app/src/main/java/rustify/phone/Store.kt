@@ -15,7 +15,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 @Serializable
-data class Settings(val client: String = "", val english: Boolean? = null, val theme: String = "night", val friends: Boolean = false, val shown: Boolean = true, val ring: Boolean? = null, val around: Around = Around.Glow, val themes: List<Theme> = emptyList(), val orders: Map<String, Order> = emptyMap(), val start: String = "home",
+data class Settings(val client: String = "", val english: Boolean? = null, val theme: String = "night", val friends: Boolean = false, val shown: Boolean = true, val ring: Boolean? = null, val around: Around = Around.Glow, val themes: List<Theme> = emptyList(), val orders: Map<String, Order> = emptyMap(), val start: String = "home", /** artists that are never played */ val blocked: List<String> = emptyList(),
     /** Which [WebApi.GRANT] the last sign-in was. */
     val grant: Int = 0,
     /** What stands under the lines of the lyrics. */

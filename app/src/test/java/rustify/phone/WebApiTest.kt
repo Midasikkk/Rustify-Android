@@ -146,5 +146,32 @@ class WebApiTest {
         assertTrue(whole); assertEquals("T", found.single().name)
     }
 
+    @Test fun `a radio starts with its song`() {
+        val api = api { what, _ ->
+            when {
+                "/tracks/s1" in what -> 200 to """{"uri":"spotify:track:s1","name":"One","artists":[{"name":"A","uri":"spotify:artist:a"}]}"""
+                "/artists/a" in what -> 200 to """{"name":"A","uri":"spotify:artist:a"}"""
+                "/search?" in what -> 200 to """{"tracks":{"items":[{"uri":"spotify:track:s2","name":"Two","artists":[{"name":"A"}]},{"uri":"spotify:track:s1","name":"One","artists":[{"name":"A"}]}]}}"""
+                else -> 404 to "{}"
+            }
+        }
+        val list = api.list("rustify:mix:a+s1", null, "me")
+        assertEquals(listOf("spotify:track:s1", "spotify:track:s2"), list.tracks.map { it.uri })
+        assertTrue(list.name, "One" in list.name)
+        assertTrue("A" in api.list("rustify:mix:a+", null, "me").name)
+    }
+
+    @Test fun `the search goes on from where Spotify says`() {
+        val api = api { what, _ ->
+            200 to if ("offset=10" in what) """{"albums":{"items":[{"uri":"spotify:album:2","name":"B"},{"uri":"spotify:album:3","name":"C"}],"next":null}}"""
+            else """{"tracks":{"items":[null],"next":null},"albums":{"items":[null,{"uri":"spotify:album:2","name":"B"}],"next":"there"}}"""
+        }
+        val first = api.search("w")
+        assertEquals(listOf(0, 0, 10, 0, 0), first.more); assertEquals(1, first.albums.size); assertTrue(first.tracks.isEmpty())
+        val all = first.plus(api.found("w", "album", first.more[2]), 2)
+        assertEquals(listOf("spotify:album:2", "spotify:album:3"), all.albums.map { it.uri }); assertEquals(listOf(0, 0, 0, 0, 0), all.more)
+        assertTrue(asked.any { "type=album&limit=10&offset=10" in it })
+    }
+
     @Test fun `without a net it says so`() { val api = api { _, _ -> 200 to "" }; server!!.stop(0); assertThrows(ApiError.Offline::class.java) { api.me() }; server = null }
 }

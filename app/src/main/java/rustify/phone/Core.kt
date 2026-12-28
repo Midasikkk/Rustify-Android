@@ -395,12 +395,55 @@ class Core(private val context: Context, private val places: Places, private val
     fun search(words: String) {
         look?.cancel()
         fromLink(words)?.let { return go(if (":artist:" in it) Page.Artist(it) else Page.ListOf(it)) }
-        if (words.isBlank()) { found = Found(); searching = false; return }
+        if (words.isBlank()) { found = Found(); only = 0; searching = false; return }
         if (words.trim() == found.words) { searching = false; return }
+        only = 0
         look = scope.launch {
             delay(450); searching = true
             try { found = io { api.search(words.trim()) } } catch (e: ApiError) { say(e.told()) } finally { searching = false }
         }
+    }
+
+    /** One kind of the results alone (a number in [KINDS] plus one), 0 for all of them. */
+    var only by mutableIntStateOf(0); private set
+    var seeking by mutableStateOf(false); private set
+    fun showOnly(kind: Int) { only = kind }
+    fun moreFound() {
+        val kind = only - 1; val had = found
+        if (seeking || kind < 0 || had.more[kind] == 0) return
+        seeking = true
+        scope.launch {
+            try { val new = io { api.found(had.words, KINDS[kind], had.more[kind]) }; if (found.words == had.words) found = found.plus(new, kind) } catch (e: ApiError) { say(e.told()) } finally { seeking = false }
+        }
+    }
+
+    // --- artists that are never played
+
+    fun blocked(track: Track) = track.artists.any { it.uri in settings.blocked }
+    fun block(uri: String) { change(settings.copy(blocked = if (uri in settings.blocked) settings.blocked - uri else settings.blocked + uri)); skipBlocked() }
+    /** The last song that was gone past, and how many in a row. */
+    private var skipped = "" to 0
+    private var doubt: Job? = null
+    private var doubted = ""
+    /** Goes past a song of such an artist, when this phone plays it on its own account. */
+    private fun skipBlocked() {
+        val track = now.track ?: return
+        if (!blocked(track)) { skipped = "" to 0; return }
+        if (!maySkip(track)) return
+        if (audio.isMusicActive) return goPast(track)
+        // what is not heard here may play on another device, of which the app on this phone tells nothing: Spotify is asked first
+        if (doubt?.isActive == true && doubted == track.uri) return
+        doubt?.cancel(); doubted = track.uri
+        doubt = scope.launch { delay(700); glance(); if (now.track?.uri == track.uri && maySkip(track)) goPast(track) }
+    }
+    // another device and a friend choose for themselves, and a skip would end the listening together
+    private fun maySkip(track: Track) = blocked(track) && now.playing && expected == null && away == null && there == null && mate == null && skipped.first != track.uri
+    private fun goPast(track: Track) {
+        skipped = track.uri to skipped.second + 1
+        // a list of nothing but them would go on for ever
+        if (skipped.second > 10) { skipped = track.uri to 0; return playPause() }
+        say(tr("Этого исполнителя ты не включаешь, пропускаю", "You don't play this artist, skipping"))
+        next()
     }
 
     // --- the player
@@ -567,6 +610,7 @@ class Core(private val context: Context, private val places: Places, private val
         if (!same) entered() else if (order != now.shuffle to now.repeat || context != now.context) { beside(1); beside(-1); askNext() }
         followed()
         over?.let(::listOver)
+        if (!site) skipBlocked()
     }
     /** The songs in the row in which they play: the one that plays stands at [place], those around it are known if Spotify's order is. */
     val discs = mutableStateMapOf<Int, Track>()
@@ -1312,7 +1356,7 @@ class Core(private val context: Context, private val places: Places, private val
         if (!settings.autoplay || uri !in lists && !mixed || now.repeat != Repeat.Off || away != null || there != null || mate != null || queued || sleep == 0L || dozing?.isActive == true || track.episode || now.shuffle && !ours()) return null
         val order = sequence()
         if (order.isEmpty() || order.indexOfFirst { it.uri == track.uri } != order.lastIndex) return null
-        val artist = track.artists.firstOrNull()?.uri?.takeIf { it.startsWith("spotify:artist:") } ?: return null
+        val artist = track.artists.firstOrNull()?.uri?.takeIf { it.startsWith("spotify:artist:") && it !in settings.blocked } ?: return null
         return MIX + artist.substringAfterLast(':')
     }
     /** Waits for the end of the song; the mix is made a little before. */

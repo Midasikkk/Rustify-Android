@@ -287,17 +287,21 @@ class WebApi(private val http: OkHttpClient, private val at: Places, private var
         val today = day(clock())
         if (old != null && old.snapshot == today) return old
         val names: List<String>; val name: String; var cover = ""
+        // a radio is the mix of one artist under its own name; after a plus stands the song it starts with, or nothing for the artist itself
+        val song = if ('+' in uri) uri.substringAfter('+') else null
+        val first = song?.takeIf { it.isNotEmpty() }?.let { track(get("/tracks/$it")) }
         if (uri == NEW) {
             val known = get("/me/top/artists?time_range=short_term&limit=12")["items"].list.map { it["name"].str }
             names = unheard(together(known) { similar(it) }, known, 12); name = tr("Открытия дня", "Discoveries of the day")
         } else {
-            val artist = artistCard("spotify:artist:" + uri.removePrefix(MIX))
-            names = listOf(artist.name) + similar(artist.name).filter { !same(it, artist.name) }; name = tr("Микс: ${artist.name}", "${artist.name} Mix"); cover = artist.cover
+            val artist = artistCard("spotify:artist:" + uri.substringBefore('+').removePrefix(MIX))
+            names = listOf(artist.name) + similar(artist.name).filter { !same(it, artist.name) }; name = if (song == null) tr("Микс: ${artist.name}", "${artist.name} Mix") else (first?.name ?: artist.name).let { tr("Радио: $it", "$it Radio") }; cover = artist.cover
         }
         val dice = Random((uri + today).hashCode())
         val tracks = together(names) { n -> get("/search?q=${encode("artist:\"$n\"")}&type=track&limit=10")["tracks"]["items"].list.map(::track).filter { t -> t.playable && t.artists.any { same(it.name, n) } } }
             .flatMapIndexed { i, songs -> songs.shuffled(dice).take(if (i == 0 && uri != NEW) 8 else 4) }
-        val order = shuffled(tracks, tracks.firstOrNull(), dice)
+        var order = shuffled(tracks, tracks.firstOrNull(), dice)
+        if (first != null) { order = listOf(first) + order.filter { it.uri != first.uri && !same(it.name, first.name) }; cover = "" }
         return Tracks(uri, name, "Плейлист", tr("Собран из похожей музыки, завтра будет другой", "Made of similar music, a new one comes tomorrow"), cover.ifEmpty { order.firstOrNull()?.coverLarge ?: "" }, "Rustify", snapshot = today, tracks = order)
     }
     /** Does it for all of them, four at a time. */
@@ -327,10 +331,14 @@ class WebApi(private val http: OkHttpClient, private val at: Places, private var
         val songs = attempt(emptyList()) { get("/search?q=${encode("artist:\"${card.name}\"")}&type=track&limit=10")["tracks"]["items"].list.map(::track).filter { t -> t.artists.any { it.uri == uri } } }
         return Band(card, songs.distinctBy { it.name.lowercase() }, cards)
     }
-    fun search(words: String): Found {
-        val answer = get("/search?q=${encode(words)}&type=track,album,playlist,artist,show&limit=10")
-        fun cards(kind: String) = answer[kind]["items"].list.filter { it["uri"].str.isNotEmpty() }.map(::card)
-        return Found(words, answer["tracks"]["items"].list.map(::track), cards("artists"), cards("albums"), cards("playlists"), cards("shows"))
+    fun search(words: String): Found = found(words, "track,album,playlist,artist,show", 0)
+    /** Ten of each asked kind of what was searched; `from` is where Spotify goes on, not how many are shown. */
+    fun found(words: String, kind: String, from: Int): Found {
+        val answer = get("/search?q=${encode(words)}&type=$kind&limit=10" + if (from > 0) "&offset=$from" else "")
+        fun rows(kind: String) = answer[kind]["items"].list.filter { it["uri"].str.isNotEmpty() }
+        fun cards(kind: String) = rows(kind).map(::card).distinctBy { it.uri }
+        val more = listOf("tracks", "artists", "albums", "playlists", "shows").map { if (answer[it]["next"].str.isNotEmpty()) from + 10 else 0 }
+        return Found(words, rows("tracks").map(::track).distinctBy { it.uri }, cards("artists"), cards("albums"), cards("playlists"), cards("shows"), more)
     }
 
     /** Starts the song inside of its list, or the list from its beginning. Without a device it is the one that plays now. */
