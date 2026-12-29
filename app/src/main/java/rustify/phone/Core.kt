@@ -751,12 +751,15 @@ class Core(private val context: Context, private val places: Places, private val
     private var waking: Job? = null
     private var sounds = CompletableDeferred<Boolean>()
 
+    /** How often the user has paused: a start that still fails does not go on after that. */
+    private var stops = 0
     fun playPause() {
         val at = now.position(clock())
         if (now.track == null) return
         mixWanted = null
         if (pairHeld()) return
         val playing = !now.playing
+        if (!playing) stops++
         waking?.cancel()
         set(now.copy(playing = playing, ms = at, at = clock()))
         if (onDisk) { diskAt = clock(); return if (!playing) sound.pause() else if (sound.loaded) sound.resume() else playFile(now.track!!, now.context, at) }
@@ -858,6 +861,7 @@ class Core(private val context: Context, private val places: Places, private val
         expected = track.uri; expectedAt = clock(); passed.clear()
         now = now.copy(track = track, playing = true, ms = ms, at = clock(), context = context)
         order(); entered(); followed()
+        val stopped = stops
         starting = ask {
             if (!remote.connected && away == null) { reach(); expectedAt = clock() }
             // the app on this phone starts a little sooner than over Spotify's site
@@ -870,12 +874,14 @@ class Core(private val context: Context, private val places: Places, private val
             var tries = 0
             while (true) {
                 try { io { run("") }; break } catch (e: ApiError) {
+                    if (stops != stopped) { expected = null; break } // paused meanwhile: what Spotify has is shown again
                     if (e is ApiError.Http && e.code in listOf(404, 500, 502, 503) && tries < 4) {
                         tries++
                         // it was asleep: then it is only now being woken
                         if (!remote.connected && !unasked) withTimeoutOrNull(5000) { ready.await() }
                         if (remote.connected) remote.here()
                         delay(if (tries == 1) 300 else 700)
+                        if (stops != stopped) { expected = null; break }
                         // after a lost net the device that is listed may be a dead one: then it is not the end, the app itself is told below
                         if (tries == 2) try { val phone = io { api.devices() }.let { all -> all.find { it.active } ?: all.find { it.kind == "Smartphone" } }; if (phone != null) { io { run(phone.id) }; break } } catch (f: ApiError) { Log.i("rustify", "start by name: ${f.message}") }
                     } else if (remote.connected) { Log.i("rustify", "start: ${e.message}"); remote.play(track.uri); if (ms > 0) remote.seek(ms); break } // at least the song itself
