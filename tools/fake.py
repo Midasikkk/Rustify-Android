@@ -39,6 +39,7 @@ def made(n): return [{"added_at": when(i), "added_by": {"id": "anna"}, "item": s
 def local(name, by): return {"added_at": when(0), "added_by": {"id": "anna"}, "is_local": True, "item": {"type": "track", "uri": f"spotify:local:{by}::{name}:14", "name": name, "artists": [{"name": by, "uri": None}] if by else [], "album": {"name": "", "images": []}, "duration_ms": 14000, "is_local": True}}
 
 lock = threading.RLock()
+STALE = [False]  # /stale?on=1: as after a lost net, Spotify does not find the device; only one song started by itself still plays, as the app on the phone can
 P = {"line": list(range(0, 12)), "at": 7, "ms": 9000, "since": time.time(), "playing": "--paused" not in sys.argv, "shuffle": False, "repeat": "off", "context": f"spotify:playlist:{0:022d}", "extra": [], "on": "ph"}
 DEVICES = {"ph": ("V2329A", "Smartphone"), "pc": ("Rustify", "Computer")}
 def device(d): return {"id": d, "name": DEVICES[d][0], "type": DEVICES[d][1], "is_active": P["on"] == d}
@@ -134,6 +135,8 @@ class Spotify(BaseHTTPRequestHandler):
         elif p == "/me/player/devices": out = {"devices": [device(d) for d in DEVICES]}
         elif p == "/me/player/queue" and self.command == "GET": out = {"queue": [song(n) for n in P["extra"] + (P["line"][P["at"] + 1:] + P["line"])[:20]]}
         elif p == "/me/player" and self.command == "GET": s, ms = now(); out = {"device": device(P["on"]), "item": s, "is_playing": P["playing"], "progress_ms": ms, "shuffle_state": P["shuffle"], "repeat_state": P["repeat"], "context": {"uri": P["context"]}}
+        elif p == "/stale": STALE[0] = q.get("on") == "1"; out = {"on": STALE[0]}
+        elif p == "/me/player/play" and STALE[0] and ("device_id" in q or len(json.loads(raw or "{}").get("uris", [])) != 1): code, out = 404, {"error": {"status": 404, "message": "Device not found"}}
         elif p.startswith("/me/player"):
             with lock:
                 code, what, body = 204, p[11:], json.loads(raw) if raw else {}

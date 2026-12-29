@@ -876,7 +876,8 @@ class Core(private val context: Context, private val places: Places, private val
                         if (!remote.connected && !unasked) withTimeoutOrNull(5000) { ready.await() }
                         if (remote.connected) remote.here()
                         delay(if (tries == 1) 300 else 700)
-                        if (tries == 2) { val phone = io { api.devices() }.let { all -> all.find { it.active } ?: all.find { it.kind == "Smartphone" } }; if (phone != null) { io { run(phone.id) }; break } }
+                        // after a lost net the device that is listed may be a dead one: then it is not the end, the app itself is told below
+                        if (tries == 2) try { val phone = io { api.devices() }.let { all -> all.find { it.active } ?: all.find { it.kind == "Smartphone" } }; if (phone != null) { io { run(phone.id) }; break } } catch (f: ApiError) { Log.i("rustify", "start by name: ${f.message}") }
                     } else if (remote.connected) { Log.i("rustify", "start: ${e.message}"); remote.play(track.uri); if (ms > 0) remote.seek(ms); break } // at least the song itself
                     else { expected = null; set(now.copy(playing = false)); if (e is ApiError.Http && e.code == 404) return@ask say(tr("Spotify на телефоне спит. Открой его один раз и вернись", "Spotify on this phone is asleep. Open it once and come back")); throw e }
                 }
