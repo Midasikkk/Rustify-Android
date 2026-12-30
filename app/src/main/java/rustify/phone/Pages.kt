@@ -253,7 +253,7 @@ private fun findsCard(finds: Finds) = if (finds.tracks.isEmpty()) null else Card
                     Pill(if (kept) tr("Отписаться", "Unfollow") else tr("Подписаться", "Follow"), Modifier.padding(top = 10.dp), !kept, if (kept) Icons.check else Icons.plus) { core.keepCard(card.copy(name = list.name, below = list.by, cover = list.cover), !kept) }
                     if (!core.renewed) SignAgain(core, tr("Чтобы выпуски продолжались с того места, где ты остановился в Spotify, войди ещё раз", "Log in once more so that episodes go on where you left them in Spotify"))
                 }
-                if (isShownOtherwise(uri) && uri != FINDS && list != null && list.tracks.isNotEmpty()) Pill(tr("Только новое", "Only new"), Modifier.padding(top = 10.dp), core.avoid.first == uri, Icons.play) { core.onlyNew(uri) }
+                if (isShownOtherwise(uri) && uri != FINDS && list != null && list.tracks.isNotEmpty()) Pill(tr("Только новое", "Only new"), Modifier.padding(top = 10.dp), core.settings.onlyNew, Icons.play) { core.switchNew(uri) }
                 Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Press(Icons.search, tr("Найти в списке", "Find in the list"), 22.dp, if (looking) paint.button else paint.sub) { looking = !looking; words = "" }
                     if (!show) Press(Icons.list, tr("Порядок", "Order"), 22.dp, paint.sub) { core.sheet = Sheet.Sorting(uri) }

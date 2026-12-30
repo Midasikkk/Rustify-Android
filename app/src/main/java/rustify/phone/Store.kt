@@ -21,7 +21,9 @@ data class Settings(val client: String = "", val english: Boolean? = null, val t
     /** What stands under the lines of the lyrics. */
     val meaning: Boolean = false, val reading: Boolean = false,
     /** A mix goes on when a list is over. */
-    val autoplay: Boolean = true)
+    val autoplay: Boolean = true,
+    /** In the mixes only the songs play that the user does not have yet. */
+    val onlyNew: Boolean = false)
 /** What moves around the cover. */
 @Serializable enum class Around { Glow, Ring, None }
 /** What this phone knows of the cuts that are shared with the computer: the number of the last change it has, and the songs that were changed here since. */

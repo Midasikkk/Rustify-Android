@@ -236,7 +236,7 @@ class Core(private val context: Context, private val places: Places, private val
         api.signOut(); remote.close(); linked = false; signedIn = false; secrets = secrets.copy(refresh = "")
         val now = secrets
         scope.launch { io { store.keep(now); store.forget() } }
-        albums = null; followed = null; shows = null; episodeAt = null; mate = null; keeping?.cancel(); me = Card(); cards = emptyList(); shelves = Shelves(); lists.clear(); artists.clear(); tops = emptyMap(); saved.clear(); found = Found(); finds = Finds(); avoid = "" to emptySet(); line = emptyList(); lineOf = ""; owed = ""; fresh = null; opened = emptyList(); discs.clear(); numbers.clear(); this.now = Now()
+        albums = null; followed = null; shows = null; episodeAt = null; mate = null; keeping?.cancel(); me = Card(); cards = emptyList(); shelves = Shelves(); lists.clear(); artists.clear(); tops = emptyMap(); saved.clear(); found = Found(); finds = Finds(); avoid = "" to emptySet(); line = emptyList(); lineOf = ""; thinned = false; turnedAt = ""; fresh = null; opened = emptyList(); discs.clear(); numbers.clear(); this.now = Now()
         asked.clear(); liked = null; likedAt = 0
         pages.clear(); pages += Page.Home; playerOpen = false
     }
@@ -612,6 +612,7 @@ class Core(private val context: Context, private val places: Places, private val
         followed()
         over?.let(::listOver)
         if (!site) skipBlocked()
+        keepNew()
     }
     /** The songs in the row in which they play: the one that plays stands at [place], those around it are known if Spotify's order is. */
     val discs = mutableStateMapOf<Int, Track>()
@@ -765,7 +766,6 @@ class Core(private val context: Context, private val places: Places, private val
         set(now.copy(playing = playing, ms = at, at = clock()))
         if (onDisk) { diskAt = clock(); return if (!playing) sound.pause() else if (sound.loaded) sound.resume() else playFile(now.track!!, now.context, at) }
         if (there != null) return order(overSpotify("PUT", if (playing) "play" else "pause")) { put("play", playing) }
-        if (playing && owed.isNotEmpty() && wholeAgain(owed)) return
         if (!playing) return steer({ pause() }, "PUT", "pause")
         val (track, context) = now.track!! to now.context
         if (away == null && files.has(track)) { row = files.list.tracks; plain = row; return playFile(track, MINE, at) } // the computer has played it and is gone
@@ -775,6 +775,11 @@ class Core(private val context: Context, private val places: Places, private val
             if (withTimeoutOrNull(3000) { sounds.await() } == true) return@ask
             // the Spotify app was closed meanwhile and has forgotten what it played
             Log.i("rustify", "nothing to go on with")
+            // a mix from before the app was closed: with «only new» it is started as the list it is
+            val mixed = listUri(context)
+            if (lineOf.isEmpty() && wantsNew(mixed)) return@ask loadList(mixed) { list ->
+                if (list.tracks.none { it.uri == track.uri }) playList(mixed) else play(track, mixed, view(list, settings.orders[mixed] ?: ownOrder(mixed), "", ::playsOf).filter(::can))
+            }
             start(track, context, if (listUri(context) in lists) row(context, track) else -1) { device ->
                 // of a mix the songs that were sent go again: its context would bring all of it back, or Spotify does not know it
                 val rest = if (isShownOtherwise(lineOf)) line.dropWhile { it.uri != track.uri }.map { it.uri } else emptyList()
@@ -793,7 +798,10 @@ class Core(private val context: Context, private val places: Places, private val
     fun addToQueue(track: Track) { if (onDisk || track.local) return queueFiles(listOf(track)); queued = true; discs.remove(place + 1); steer({ queue(track.uri) }, "POST", "queue?uri=${encode(track.uri)}"); say(tr("Добавлено в очередь", "Added to queue")) }
 
     /** Starts a song in its list, or (from the search and the home page) this one and the ones below it. */
-    fun play(track: Track, uri: String?, rows: List<Track>) { alone(); play(track, uri, rows, false) }
+    fun play(track: Track, uri: String?, rows: List<Track>) {
+        alone()
+        if (uri != null && wantsNew(uri) && !track.local) withHad(uri, rows) { play(track, uri, rows, false) } else play(track, uri, rows, false)
+    }
     /** `going`: it is only another song of [row]. */
     private fun play(track: Track, uri: String?, rows: List<Track>, going: Boolean) {
         if (track.local) {
@@ -808,11 +816,12 @@ class Core(private val context: Context, private val places: Places, private val
         if (!track.playable) return say(tr("Этот трек сейчас недоступен в Spotify", "This track isn't available on Spotify right now"))
         if (track.episode) return playEpisode(track, rows)
         // only what is new: the songs that the user has are not sent along
-        val rows = if (uri != null && uri == avoid.first && !going) rows.filter { it.uri == track.uri || it.uri !in avoid.second } else rows
+        val skips = uri != null && wantsNew(uri) && uri == avoid.first
+        val rows = if (skips) rows.filter { it.uri == track.uri || it.uri !in avoid.second } else rows
         val whole = uri != null && !isShownOtherwise(uri)
         val following = rows.dropWhile { it.uri != track.uri }.filter { it.playable && !it.local }.distinctBy { it.uri }
         val songs = following.map { it.uri }
-        line = if (whole) emptyList() else following; lineOf = uri.orEmpty(); queued = false
+        line = if (whole) emptyList() else following; lineOf = uri.orEmpty(); thinned = skips; turnedAt = ""; queued = false
         val order = if (going) Triple(row, plain, later) else if (uri != null && rows.any { it.local && can(it) }) rows.distinctBy { it.uri }.let { Triple(it, it, 0) } else null
         start(track, if (whole) contextOf(uri, me.uri) else uri ?: "", when { !whole -> -1; ":album:" in uri!! -> lists[uri]?.tracks?.indexOfFirst { it.uri == track.uri } ?: -1; else -> row(uri, track) }, { if (order != null) { row = order.first; plain = order.second; later = order.third; if (!going && now.shuffle) mixRow() } }) { device -> if (whole) api.play(contextOf(uri, me.uri), track.uri, device) else api.playTracks(songs, device) }
     }
@@ -839,41 +848,63 @@ class Core(private val context: Context, private val places: Places, private val
     /** Starts a list: a song by chance with the shuffle, else the first one that is shown. */
     fun playList(uri: String, shuffle: Boolean = now.shuffle) {
         if (shuffle != now.shuffle) shuffle()
-        avoid = "" to emptySet()
         val list = lists[uri]
         if (list == null || list.tracks.isEmpty() || isShownOtherwise(uri) && list.snapshot != day(wall()) && uri.startsWith(MIX)) {
             if (uri.startsWith(MIX)) say(tr("Собираю микс", "Making the mix"))
             val mine = ++wish; pressed = uri
             return loadList(uri) { when { wish != mine -> {}; it.tracks.isEmpty() -> say(tr("Здесь пока нечего играть", "Nothing to play here yet")); else -> playList(uri, shuffle) } }
         }
-        val rows = view(list, settings.orders[uri] ?: ownOrder(uri), "", ::playsOf).filter(::can)
-        if (rows.isEmpty()) return say(tr("Здесь пока нечего играть", "Nothing to play here yet"))
-        if (":show:" in uri) return play(rows.find { it.resume > 0 } ?: rows.first(), uri, rows) // the one that was begun, else the newest
+        if (wantsNew(uri)) withHad(uri, list.tracks) { startList(uri, list, shuffle) } else startList(uri, list, shuffle)
+    }
+    private fun startList(uri: String, list: Tracks, shuffle: Boolean) {
+        val new = wantsNew(uri)
+        val rows = view(list, settings.orders[uri] ?: ownOrder(uri), "", ::playsOf).filter { can(it) && !(new && it.uri in avoid.second) }
+        if (rows.isEmpty()) return say(if (new && list.tracks.isNotEmpty()) tr("Здесь всё уже у тебя", "You have all of these already") else tr("Здесь пока нечего играть", "Nothing to play here yet"))
+        alone()
+        if (":show:" in uri) return play(rows.find { it.resume > 0 } ?: rows.first(), uri, rows, false) // the one that was begun, else the newest
         // a mix does not begin with the song that was just heard
         val others = rows.filter { it.uri != now.track?.uri }.ifEmpty { rows }
         val track = if (shuffle) others.random() else if (uri.startsWith(MIX)) others.first() else rows.first()
-        play(track, uri, if (shuffle && isShownOtherwise(uri)) shuffled(rows, track, kotlin.random.Random) else rows)
+        play(track, uri, if (shuffle && isShownOtherwise(uri)) shuffled(rows, track, kotlin.random.Random) else rows, false)
     }
-    /** Of which list only the songs play that the user does not have yet, and which ones are passed over. */
-    var avoid by mutableStateOf("" to emptySet<String>()); private set
-    /** The list whose whole queue Spotify has still to get, when the music goes on. */
-    private var owed = ""
-    /** Plays of a mix only what is new; once more: all of it again. */
-    fun onlyNew(uri: String) {
-        val list = lists[uri] ?: return
-        if (avoid.first == uri) {
-            avoid = "" to emptySet()
-            if (now.playing) wholeAgain(uri) else owed = uri
-            return
-        }
-        scope.launch {
-            val had = had(list.tracks)
-            val rows = view(list, settings.orders[uri] ?: ownOrder(uri), "", ::playsOf).filter(::can)
-            val new = rows.filter { it.uri !in had }
-            if (new.isEmpty()) return@launch say(tr("Здесь всё уже у тебя", "You have all of these already"))
-            avoid = uri to had; owed = ""
-            play(if (now.shuffle) new.random() else new.first(), uri, rows)
-        }
+    // --- only what is new
+
+    private fun wantsNew(uri: String) = settings.onlyNew && uri != FINDS && isShownOtherwise(uri)
+    /** Of which list which songs the user has already, as they were when it was started. */
+    private var avoid = "" to emptySet<String>()
+    /** Whether the list that Spotify has was sent without them; the song during which the switch was turned stays as it is. */
+    private var thinned = false; private var turnedAt = ""
+    /** What the user has of a mix is looked up before it starts. */
+    private fun withHad(uri: String, rows: List<Track>, then: () -> Unit) {
+        val mine = ++wish
+        scope.launch { val had = had(lists[uri]?.tracks ?: rows); if (wish == mine) { avoid = uri to had; then() } }
+    }
+    /** The switch holds for every mix and is remembered. What plays goes on; Spotify gets another list from the next song on. */
+    fun switchNew(uri: String) {
+        change(settings.copy(onlyNew = !settings.onlyNew))
+        turnedAt = now.track?.uri.orEmpty()
+        if (turnedAt == line.lastOrNull()?.uri && !settings.onlyNew) turnedAt = "" // nothing would follow the short list
+        if (!settings.onlyNew) { avoid = "" to emptySet(); return keepNew() }
+        if (!now.playing && listUri(now.context) != uri) return playList(uri)
+        // the mix that plays, also one that was started before the app was closed
+        val playing = lineOf.ifEmpty { if (listUri(now.context) == uri) uri else return }
+        val list = lists[playing]?.takeIf { wantsNew(playing) } ?: return
+        if (lineOf.isEmpty()) { line = view(list, settings.orders[playing] ?: ownOrder(playing), "", ::playsOf).filter(::can); lineOf = playing; thinned = false }
+        scope.launch { avoid = playing to had(list.tracks) }
+    }
+    /** The switch was turned while a mix played: now that another song plays, Spotify gets the list as the switch says. */
+    private fun keepNew() {
+        val track = now.track ?: return
+        if (track.uri == turnedAt || expected != null || !now.playing || there != null || mate != null || onDisk) return
+        turnedAt = ""
+        val wanted = wantsNew(lineOf)
+        if (wanted == thinned || !isShownOtherwise(lineOf) || line.none { it.uri == track.uri }) return
+        if (!wanted) { if (wholeAgain(lineOf)) thinned = false; return }
+        if (avoid.first != lineOf || track.uri !in avoid.second) return
+        val rest = (if (now.shuffle) line.shuffled() else line.dropWhile { it.uri != track.uri }).filter { it.uri !in avoid.second }
+        if (rest.isEmpty()) { say(tr("Новых в этом миксе больше нет", "There are no more new songs in this mix")); return playPause() }
+        line = rest; thinned = true; queued = false
+        start(rest.first(), lineOf, -1) { device -> api.playTracks(rest.map { it.uri }, device) }
     }
     /** Spotify has the short queue: the whole one goes there, the song stays where it is. */
     private fun wholeAgain(uri: String): Boolean {
@@ -897,7 +928,7 @@ class Core(private val context: Context, private val places: Places, private val
     private var starting: Job? = null
     /** `row` is the number of the song in its list, as the Spotify app counts, or -1. `ms`: it does not begin at its beginning. */
     private fun start(track: Track, context: String, row: Int, order: () -> Unit = {}, ms: Long = 0, run: (String) -> Unit) {
-        offDisk(); starting?.cancel(); waking?.cancel(); wish++; pressed = ""; owed = ""
+        offDisk(); starting?.cancel(); waking?.cancel(); wish++; pressed = ""
         val elsewhere = now.playing; val before = now.track?.uri; other = null
         expected = track.uri; expectedAt = clock(); passed.clear()
         now = now.copy(track = track, playing = true, ms = ms, at = clock(), context = context)
@@ -1408,7 +1439,7 @@ class Core(private val context: Context, private val places: Places, private val
         if (order.isEmpty() || order.indexOfFirst { it.uri == track.uri } != order.lastIndex) return null
         val artist = track.artists.firstOrNull()?.uri?.takeIf { it.startsWith("spotify:artist:") && it !in settings.blocked } ?: return null
         // after only the new songs of a mix that very mix would bring the old ones
-        return (MIX + artist.substringAfterLast(':')).takeIf { it != avoid.first }
+        return (MIX + artist.substringAfterLast(':')).takeIf { !(settings.onlyNew && it == avoid.first) }
     }
     /** Waits for the end of the song; the mix is made a little before. */
     private fun watchEnd() {
