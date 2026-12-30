@@ -1438,8 +1438,8 @@ class Core(private val context: Context, private val places: Places, private val
         val order = sequence()
         if (order.isEmpty() || order.indexOfFirst { it.uri == track.uri } != order.lastIndex) return null
         val artist = track.artists.firstOrNull()?.uri?.takeIf { it.startsWith("spotify:artist:") && it !in settings.blocked } ?: return null
-        // after only the new songs of a mix that very mix would bring the old ones
-        return (MIX + artist.substringAfterLast(':')).takeIf { !(settings.onlyNew && it == avoid.first) }
+        // after only the new songs of a mix that very mix would bring the old ones; after any other list it may follow
+        return (MIX + artist.substringAfterLast(':')).takeIf { mix -> !(settings.onlyNew && mix == avoid.first && mix == lineOf && line.any { it.uri == track.uri }) }
     }
     /** Waits for the end of the song; the mix is made a little before. */
     private fun watchEnd() {
