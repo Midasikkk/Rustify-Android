@@ -1,11 +1,14 @@
 package rustify.phone
 
 /** What was listened to on this phone: every song is a line in `plays.txt`. Counted as on the computer. */
-private const val LEAST = 30_000L // milliseconds: as with Spotify, less is not a play; or half of a song that is shorter than a minute
+private const val LEAST = 30_000L // milliseconds that make a play of a song whose length is not known; else most of it has to be heard
+
+/** A song that was skipped before its end was not listened to; the very end of one may be left out. */
+fun most(heard: Long, length: Long) = heard * 5 >= length * 4
 
 /** `at`: seconds since 1970; `ms`: how long it was heard. */
 data class Entry(val at: Long, val ms: Long, val counts: Boolean, val track: Track) {
-    constructor(track: Track, ms: Long, at: Long) : this(at, ms, ms >= LEAST || track.ms > 0 && ms >= track.ms / 2, track)
+    constructor(track: Track, ms: Long, at: Long) : this(at, ms, if (track.ms > 0) most(ms, track.ms) else ms >= LEAST, track)
     fun line() = listOf(at.toString(), ms.toString(), if (counts) "1" else "0", track.uri, track.name, track.by, track.album.uri, track.coverLarge.ifEmpty { track.cover })
         .joinToString("\t") { it.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ') } + "\n"
     companion object {

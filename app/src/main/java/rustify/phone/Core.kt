@@ -1513,6 +1513,11 @@ class Core(private val context: Context, private val places: Places, private val
         if (heardNow.exists()) { heardLines.appendText(heardNow.readText()); heardNow.delete() }
         if (heardLines.exists()) heardLines.useLines(block = ::playsIn) else emptyMap()
     } } }
+    /** The pieces that the user has cut out are not missed. */
+    private fun uncut(e: Entry): Entry {
+        val cut = cutsOf[e.track.uri].orEmpty().sumOf { it.to - it.from }
+        return if (cut > 0 && e.track.ms > 0 && most(e.ms + cut, e.track.ms)) e.copy(counts = true) else e
+    }
     /** With every change of what plays. What another device plays is not heard here. */
     private fun count() {
         val track = now.track
@@ -1520,13 +1525,13 @@ class Core(private val context: Context, private val places: Places, private val
         val at = now.position(clock())
         val going = spell
         if (going != null && going.goes(track?.uri.orEmpty(), at, here, clock())) {
-            if (!here) going.entry(wall())?.let { e -> scope.launch(book) { runCatching { heardNow.writeText(e.line()) } } }
+            if (!here) going.entry(wall())?.let(::uncut)?.let { e -> scope.launch(book) { runCatching { heardNow.writeText(e.line()) } } }
             return
         }
         spell = if (here && track != null && track.name.isNotEmpty()) Spell(track, at, clock()) else null
         val was = fresh
         fresh = if (spell != null && lineOf != FINDS && isShownOtherwise(lineOf)) line.find { it.uri == track?.uri } else null
-        val entry = going?.entry(wall())
+        val entry = going?.entry(wall())?.let(::uncut)
         if (going == null) return
         scope.launch(book) { runCatching { heardNow.delete(); if (entry != null) heardLines.appendText(entry.line()) } }
         if (entry != null) { if (entry.counts) plays = plays + (entry.track.uri to (plays[entry.track.uri] ?: 0) + 1); if (counted != null) sumUp(countedSpan) }
