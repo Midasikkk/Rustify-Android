@@ -13,7 +13,7 @@ fun newSince() = java.time.LocalDate.now().minusDays(NEWS).toString()
 /** Whether Spotify has made this list for one listener: the daily mixes, the radios, Discover Weekly. Its songs are read from the public widget page. */
 fun isMade(uri: String) = uri.startsWith("spotify:playlist:37i9dQZF1E") || uri.startsWith("spotify:playlist:37i9dQZEVX")
 /** Whether the order that is shown is not the one that Spotify would play. */
-fun isShownOtherwise(uri: String) = uri.startsWith(MIX) || isMade(uri)
+fun isShownOtherwise(uri: String) = uri.startsWith(MIX) || uri == FINDS || isMade(uri)
 
 private val OFFERED = listOf("37i9dQZF1E3", "37i9dQZF1EP", "37i9dQZEVX", "37i9dQZF1Ep", "37i9dQZF1EV", "37i9dQZF1EQ")
 fun rank(uri: String): Int { val id = uri.substringAfterLast(':'); return OFFERED.indexOfFirst { id.startsWith(it) }.let { if (it < 0) 9 else it * 2 } }

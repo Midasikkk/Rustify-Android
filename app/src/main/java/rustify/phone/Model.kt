@@ -7,7 +7,7 @@ import kotlinx.serialization.Serializable
 const val LIKED = "liked"
 /** An episode that is heard to its end. */
 const val OVER = -1L
-private fun titleOf(uri: String, name: String) = when (uri) { LIKED -> tr("Любимые треки", "Liked Songs"); MINE -> tr("Локальные треки", "Local tracks"); else -> name }
+private fun titleOf(uri: String, name: String) = when (uri) { LIKED -> tr("Любимые треки", "Liked Songs"); MINE -> tr("Локальные треки", "Local tracks"); FINDS -> tr("Находки", "Finds"); else -> name }
 
 @Immutable @Serializable
 data class Named(val name: String = "", val uri: String = "")

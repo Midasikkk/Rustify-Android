@@ -93,9 +93,13 @@ private fun LazyListScope.songs(core: Core, key: String, tracks: List<Track>, ha
 }
 private fun LazyListScope.shelf(core: Core, name: String, cards: List<Card>) { if (cards.isNotEmpty()) item(name, "shelf") { Column { Head(name); LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) { items(cards, { it.uri }) { Tile(core, it) } } } } }
 
+private fun findsCard(finds: Finds) = if (finds.tracks.isEmpty()) null else Card(FINDS, below = many(finds.tracks.size, "трек", "трека", "треков", "song", "songs"), cover = finds.cover)
+
 @Composable private fun Home(core: Core) {
     val s = core.shelves
-    val quick = remember(core.cards, s.heard) { (listOf(Card(LIKED)) + s.heard.filter { !it.round } + core.cards).distinctBy { it.uri }.take(8) }
+    val finds = core.finds
+    LaunchedEffect(core.ownChanges) { core.siftFinds() }
+    val quick = remember(core.cards, s.heard, finds) { (listOf(Card(LIKED)) + listOfNotNull(findsCard(finds)) + s.heard.filter { !it.round } + core.cards).distinctBy { it.uri }.take(8) }
     val have = rememberOwned(core, remember(s.top, s.recent) { s.top.take(5) + s.recent })
     val hour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = insets()) {
@@ -201,6 +205,7 @@ private fun LazyListScope.shelf(core: Core, name: String, cards: List<Card>) { i
     item("tabs") { Row(Modifier.horizontalScroll(rememberScrollState()).padding(16.dp, 4.dp, 16.dp, 10.dp), Arrangement.spacedBy(8.dp)) { listOf(tr("Плейлисты", "Playlists"), tr("Альбомы", "Albums"), tr("Исполнители", "Artists"), tr("Подкасты", "Podcasts")).forEachIndexed { n, w -> Pill(w, strong = n == tab) { tab = n } } } }
     if (tab == 0) item(LIKED) { CardRow(core, Card(LIKED)) }
     if (tab == 0) item(MINE) { CardRow(core, Card(MINE, below = core.files.songs.size.let { if (it == 0) tr("Музыка из файлов на телефоне", "Music from files on the phone") else many(it, "трек", "трека", "треков", "song", "songs") })) }
+    if (tab == 0) findsCard(core.finds)?.let { card -> item(FINDS) { CardRow(core, card) } }
     items(cards, { it.uri }, { "card" }) { CardRow(core, it) }
     if (cards.isEmpty() && core.loading[listOf("cards", "albums", "followed", "shows")[tab]] == true) item("wait") { Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { Waits() } }
     else if (cards.isEmpty() && tab > 0) item("none") { Words(tr("Здесь пока пусто", "Nothing here yet"), 15, Modifier.fillMaxWidth().padding(40.dp), paint.sub, align = TextAlign.Center) }
@@ -224,6 +229,7 @@ private fun LazyListScope.shelf(core: Core, name: String, cards: List<Card>) { i
     val places = remember(rows, picks?.tracks) { picks?.let { placesOf(it.tracks, rows) } ?: emptyList() }
     val have = if (uri == LIKED || uri == MINE || core.own.any { it.uri == uri }) emptyMap() else rememberOwned(core, rows)
     DisposableEffect(uri) { onDispose { if (core.picks?.uri == uri) core.pickNone() } }
+    if (uri == FINDS) LaunchedEffect(core.ownChanges) { core.siftFinds() }
     val state = rememberLazyListState()
     val high by remember { derivedStateOf { state.firstVisibleItemIndex > 0 } }
     // the same song may be in a list twice
@@ -247,10 +253,11 @@ private fun LazyListScope.shelf(core: Core, name: String, cards: List<Card>) { i
                     Pill(if (kept) tr("Отписаться", "Unfollow") else tr("Подписаться", "Follow"), Modifier.padding(top = 10.dp), !kept, if (kept) Icons.check else Icons.plus) { core.keepCard(card.copy(name = list.name, below = list.by, cover = list.cover), !kept) }
                     if (!core.renewed) SignAgain(core, tr("Чтобы выпуски продолжались с того места, где ты остановился в Spotify, войди ещё раз", "Log in once more so that episodes go on where you left them in Spotify"))
                 }
+                if (isShownOtherwise(uri) && uri != FINDS && list != null && list.tracks.isNotEmpty()) Pill(tr("Только новое", "Only new"), Modifier.padding(top = 10.dp), core.avoid.first == uri, Icons.play) { core.onlyNew(uri) }
                 Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Press(Icons.search, tr("Найти в списке", "Find in the list"), 22.dp, if (looking) paint.button else paint.sub) { looking = !looking; words = "" }
                     if (!show) Press(Icons.list, tr("Порядок", "Order"), 22.dp, paint.sub) { core.sheet = Sheet.Sorting(uri) }
-                    if (!uri.startsWith(MIX)) Press(Icons.dots, tr("Ещё", "More"), 22.dp, paint.sub) { core.about(uri) }
+                    if (!uri.startsWith(MIX) && uri != FINDS) Press(Icons.dots, tr("Ещё", "More"), 22.dp, paint.sub) { core.about(uri) }
                     Spacer(Modifier.weight(1f))
                     if (!show) Press(Icons.shuffle, tr("Перемешать", "Shuffle"), 24.dp, if (shuffled) paint.button else paint.sub, dot = shuffled) { core.shuffle() }
                     Spacer(Modifier.width(8.dp))

@@ -211,7 +211,8 @@ class WebApi(private val http: OkHttpClient, private val at: Places, private var
         val about = parse(attempt(null) { open("${at.open}/oembed?url=${encode(page)}") } ?: return null)
         return about["title"].str.takeIf { it.isNotEmpty() }?.let { Card(uri, it, "", about["thumbnail_url"].str, round = ":artist:" in uri) }
     }
-    private fun open(url: String): String? = send(Request.Builder().url(url).header("Accept-Language", tr("ru", "en")).header("User-Agent", "Mozilla/5.0").build()).let { if (it.code == 200) it.text else null }
+    private fun visit(url: String) = send(Request.Builder().url(url).header("Accept-Language", tr("ru", "en")).header("User-Agent", "Mozilla/5.0").build())
+    private fun open(url: String): String? = visit(url).let { if (it.code == 200) it.text else null }
 
     /** A playlist, an album, a mix or the liked songs. `old` is what is kept on the phone: it is given back while the snapshot is the same. */
     fun list(uri: String, old: Tracks?, me: String): Tracks = try { whole(uri, old, me) } catch (e: ApiError.Quota) {
@@ -237,7 +238,7 @@ class WebApi(private val http: OkHttpClient, private val at: Places, private var
         }
         if (uri.startsWith(MIX)) return mix(uri, old)
         if (":show:" in uri) return podcast(uri, id, old)
-        return try { playlist(uri, id, old, me) } catch (e: ApiError.Http) { (if (e.code == 403 || e.code == 404) made(uri, old) else null) ?: throw e }
+        return try { playlist(uri, id, old, me) } catch (e: ApiError.Http) { (if (e.code == 403 || e.code == 404) made(uri, old) ?: old?.takeIf { isMade(uri) && it.tracks.isNotEmpty() } /* the songs of another day are better than none */ else null) ?: throw e }
     }
     fun shows(): List<Card> = rows("/me/shows", 50).map { card(it["show"]!!) }.filter { it.uri.isNotEmpty() }
     /** A podcast with its newest episodes. The older ones that were asked for already stay, and what was heard here. */
@@ -267,8 +268,9 @@ class WebApi(private val http: OkHttpClient, private val at: Places, private var
     }
     /** A list that Spotify has made itself, with its first songs as its widget shows them to everybody. */
     private fun made(uri: String, old: Tracks?): Tracks? {
-        val page = open("${at.open}/embed/${uri.removePrefix("spotify:").replace(':', '/')}") ?: return null
-        val list = widget(page, uri) ?: return null
+        fun ask() = try { visit("${at.open}/embed/${uri.removePrefix("spotify:").replace(':', '/')}").takeIf { it.code < 500 } } catch (_: ApiError.Offline) { null }
+        val page = (ask() ?: ask()) ?: return null // the public page has bad moments
+        val list = widget(page.text.takeIf { page.code == 200 } ?: return null, uri) ?: return null
         return list.copy(kind = if (":album:" in uri) "Альбом" else "Плейлист", tracks = complete(fill(list.tracks, old?.tracks ?: emptyList())))
     }
     /** The widget names neither albums nor covers. */

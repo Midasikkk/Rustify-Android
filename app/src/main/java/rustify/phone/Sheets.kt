@@ -86,6 +86,7 @@ import kotlin.math.*
     if (from != null && core.lists[from] != null) Line(Icons.check, tr("Выбрать несколько", "Select several"), run = then { core.pick(from, track) })
     if (track.uri == core.now.track?.uri) { Line(Icons.cut, tr("Пропускать часть трека", "Skip a part of the song")) { core.sheet = Sheet.Cutter }; Line(Icons.clock, tr("Таймер сна", "Sleep timer"), core.sleep != null) { core.sheet = Sheet.Sleep } }
     track.artists.filter { it.uri.startsWith("spotify:artist:") }.take(3).forEach { a -> Line(Icons.artist, a.name, run = then { core.go(Page.Artist(a.uri)) }) }
+    if (from == FINDS) Line(Icons.trash, tr("Убрать из находок", "Remove from finds"), run = then { core.unfind(track.uri) })
     track.artists.firstOrNull()?.uri?.takeIf { it.startsWith("spotify:artist:") }?.let { lead ->
         if (track.uri.startsWith("spotify:track:")) Line(Icons.shuffle, tr("Радио по треку", "Song radio"), run = then { core.go(Page.ListOf(MIX + lead.substringAfterLast(':') + "+" + track.uri.substringAfterLast(':'))) })
         Line(Icons.cross, if (lead in core.settings.blocked) tr("Снова включать исполнителя", "Play this artist again") else tr("Не включать этого исполнителя", "Don't play this artist"), run = then { core.block(lead) })

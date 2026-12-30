@@ -22,7 +22,7 @@ def episode(n):
     k = n - 50000; s = k // 100; i = k % 100
     point = {"resume_position_ms": 600000, "fully_played": False} if i == 1 else {"resume_position_ms": 0, "fully_played": i == 2}
     return {"type": "episode", "uri": f"spotify:episode:{n:022d}", "name": f"Выпуск {75 - i}: про дороги и огни", "duration_ms": 1800000 + i * 60000, "images": images(s + 6), "release_date": time.strftime("%Y-%m-%d", time.gmtime(time.time() - i * 3 * 86400)), "is_playable": True, "explicit": False, "resume_point": point, "show": show(s)}
-def song(n): return episode(n) if n >= 50000 else {"type": "track", "uri": f"spotify:track:{n:022d}", "name": NAMES[n % 12] + (" (Super Slowed)" if n >= 9000 else f" {n // 12 + 1}" if n >= 12 else ""), "artists": [named(n)] + ([named(n + 1)] if n % 5 == 0 else []), "album": album(n), "duration_ms": LONG + n * 1000, "explicit": n % 7 == 3, "is_playable": n != 5}
+def song(n): return episode(n) if n >= 50000 else {"type": "track", "uri": f"spotify:track:{n:022d}", "name": NAMES[n % 12] + (" (Super Slowed)" if n >= 9000 else f" {n // 12 + 1}" if n >= 12 else ""), "artists": [named(n)] + ([named(n + 1)] if n % 5 == 0 else []), "album": album(n), "duration_ms": 20000 if 2000 <= n < 9000 else LONG + n * 1000, "explicit": n % 7 == 3, "is_playable": n != 5}
 def artist(n): return {"type": "artist", "name": BANDS[n % 4], "uri": f"spotify:artist:{n % 4:022d}", "id": f"{n % 4:022d}", "images": images(n + 4)}
 CHANGED = {}; BORN = int(time.time())
 def plist(n): return {"type": "playlist", "name": ["Ночная дорога", "Для работы", "Spring 2026", "Тренировка", "Дождь"][n % 5], "uri": f"spotify:playlist:{n:022d}", "images": images(n + 2), "owner": {"id": "anna", "display_name": "Аня"}, "snapshot_id": f"{BORN}-{CHANGED.get(n, 0)}", "description": "Когда едешь и никуда не спешишь"}
@@ -159,6 +159,7 @@ class Spotify(BaseHTTPRequestHandler):
         elif p == "/search" and q.get("type") == "album": out = {"albums": {"items": [album(n) for n in range(12)]}}
         elif p == "/search":
             word = q["q"].replace("artist:", "").strip('"').lower(); every = [song(n) for n in range(60) if word in song(n)["name"].lower() or word in song(n)["artists"][0]["name"].lower()]
+            every = [song(n) for n in range(2000, 2012) if q["q"].startswith("artist:") and word in song(n)["artists"][0]["name"].lower()][:3] + every  # songs that are in no playlist, 20 s long
             at = int(q.get("offset", 0)); found = every[at:at + 10]
             if not at: found = found[:2] + [song(9000 + number(s["uri"]) % 12) for s in found[:1]] + found[2:]  # another version of what is in the playlists
             def part(rows): return {"items": rows[at:at + 10], "next": "more" if at + 10 < len(rows) else None}

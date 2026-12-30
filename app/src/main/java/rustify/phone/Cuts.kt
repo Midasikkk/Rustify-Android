@@ -49,6 +49,8 @@ fun marksOf(lines: List<Line>): List<Long> {
 
 /** How a song sounds, as it was heard on some computer or read from a file: its length, where its parts begin, and a letter for every tenth of a second, from '0' (silence) to 'o'. */
 @Serializable data class Curve(val ms: Long = 0, val marks: List<Long> = emptyList(), val loud: String = "") {
+    /** How loud every second is, on the scale of the computer; silence is 1: the picture is of the whole song. */
+    fun seconds() = IntArray((loud.length + 9) / 10) { second -> val part = loud.substring(second * 10, min(second * 10 + 10, loud.length)); max(part.sumOf { it - '0' } * 4 / part.length, 1) }
     /** The loudest moment between two times, 0 to 1; 0 if it is not known. */
     fun level(from: Float, to: Float): Float {
         var most = 0
@@ -113,4 +115,38 @@ data class Span(val from: Float, val to: Float) {
             return Span(from, from + w)
         }
     }
+}
+
+/** The stretch of a song that one knows it by: lines that are sung again, of these the loudest. Without such lines the loudest seconds, if they stand out.
+ *  `loud`: how loud every second is, empty if it is not known. */
+fun chorus(lines: List<Line>, loud: IntArray): Pair<Long, Long>? {
+    // "DYNASTYYY!" is sung again as "dynasty": letters that are drawn out count once
+    val texts = lines.map { line -> line.text.lowercase().filter { it.isLetterOrDigit() }.fold("") { all, c -> if (all.endsWith(c)) all else all + c } }
+    // in how many places of the song a line is sung: again and again in a row is one place
+    val count = texts.filterIndexed { n, text -> n == 0 || texts[n - 1] != text }.groupingBy { it }.eachCount()
+    val times = texts.map { if (it.isEmpty()) 0 else count.getValue(it) }
+    fun volume(from: Long, to: Long): Float {
+        val a = (from / 1000).toInt(); val b = min(((to + 999) / 1000).toInt(), loud.size)
+        return if (a >= b) 1f else (a until b).sumOf { loud[it] }.toFloat() / (b - a)
+    }
+    var best: Triple<Float, Long, Long>? = null
+    var i = 0
+    while (i < lines.size) {
+        if (times[i] < 2) { i++; continue }
+        val first = i; val from = lines[i].from; var to = lines[i].to; var sung = 0
+        while (i < lines.size && times[i] > 1 && lines[i].from <= to + 4000 && lines[i].from < from + 30_000) {
+            if (texts[i] !in texts.subList(first, i)) sung += times[i] // each line of the stretch once
+            to = lines[i].to; i++
+        }
+        if (i == first) { i++; continue }
+        val score = sung * volume(from, to).let { it * it }
+        to = min(to, from + 30_000)
+        if (to >= from + 4000 && best.let { it == null || score > it.first * 1.05f }) best = Triple(score, from, to)
+    }
+    best?.let { return it.second to it.third }
+    val long = 15
+    if (loud.size < 3 * long || 0 in loud) return null // not all of it is known
+    val at = (loud.size - long downTo 0).maxBy { from -> (from until from + long).sumOf { loud[it] } }
+    val stands = (at until at + long).sumOf { loud[it] }.toLong() * loud.size * 10 > loud.sum().toLong() * long * 12
+    return if (stands) at * 1000L to (at + long) * 1000L else null
 }

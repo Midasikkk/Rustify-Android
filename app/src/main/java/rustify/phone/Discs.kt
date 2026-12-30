@@ -105,12 +105,13 @@ fun lightOf(pixels: IntArray): FloatArray? {
         val p = pixels[y * side + x]
         val r = (p shr 16 and 255).toFloat(); val g = (p shr 8 and 255).toFloat(); val b = (p and 255).toFloat()
         val top = max(r, max(g, b)); val strong = top - min(r, min(g, b))
-        all[0] += r; all[1] += g; all[2] += b; seen++; bright += top
-        if (strong < 1) continue
+        val lit = rise(top, 16f, 48f); val dull = (r + g + b) / 3 // the tint of an almost black pixel is not seen
+        all[0] += dull + (r - dull) * lit; all[1] += dull + (g - dull) * lit; all[2] += dull + (b - dull) * lit; seen++; bright += top
+        if (strong < 1 || lit == 0f) continue
         val hue = if (top == r) ((g - b) / strong).mod(6f) else if (top == g) (b - r) / strong + 2 else (r - g) / strong + 4
         val sum = hues[(hue / 6 * count + 0.5f).toInt() % count] // pure red is in the middle of the first one
-        val weight = strong * strong / top
-        sum[0] += r * weight; sum[1] += g * weight; sum[2] += b * weight; sum[3] += weight; sum[4] += top * ((strong / top - 0.2f) / 0.3f).coerceIn(0f, 1f)
+        val weight = strong * strong / top * lit
+        sum[0] += r * weight; sum[1] += g * weight; sum[2] += b * weight; sum[3] += weight; sum[4] += top * lit * ((strong / top - 0.2f) / 0.3f).coerceIn(0f, 1f)
     }
     // the ones beside a hue help it to win, but do not change its colour
     fun beside(n: Int, what: Int) = hues[(n + count - 1) % count][what] + hues[(n + 1) % count][what]

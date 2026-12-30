@@ -192,5 +192,15 @@ class WebApiTest {
         folder.deleteRecursively()
     }
 
+    @Test fun `a public page that fails does not lose a mix`() {
+        val page = """<script id="__NEXT_DATA__" type="x">{"props":{"pageProps":{"state":{"data":{"entity":{"name":"Mix","trackList":[{"entityType":"track","uri":"spotify:track:1","title":"One","subtitle":"A","duration":1000}]}}}}}}</script>"""
+        var visits = 0 // fails once, answers once, then fails for good
+        val api = api { what, _ -> if ("/embed/" in what) { if (++visits == 2) 200 to page else 504 to "" } else if ("/tracks?ids=" in what) 200 to """{"tracks":[]}""" else 404 to "{}" }
+        val uri = "spotify:playlist:37i9dQZF1E35inxxG3M2aK"
+        val list = api.list(uri, null, "me")
+        assertEquals(1, list.tracks.size)
+        assertEquals(1, api.list(uri, list.copy(snapshot = "another day"), "me").tracks.size)
+    }
+
     @Test fun `without a net it says so`() { val api = api { _, _ -> 200 to "" }; server!!.stop(0); assertThrows(ApiError.Offline::class.java) { api.me() }; server = null }
 }

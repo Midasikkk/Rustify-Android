@@ -222,6 +222,12 @@ fun mayListen(context: android.content.Context) = context.checkSelfPermission(an
     val shown by remember { derivedStateOf { (drag?.let { (it * max(now.track?.ms ?: 1, 1)).toLong() } ?: now.position(max(time.longValue, now.at))) / 1000 } }
     val marks = remember(core.lyrics) { core.lyrics?.timed?.let(::marksOf) ?: emptyList() }
     val cuts = core.cuts
+    // the chorus stands out: from the words that are sung again and how loud the song is
+    val track = now.track
+    LaunchedEffect(track?.uri) { if (track?.episode == false) core.findCurve() }
+    val curve = core.curve
+    val chorus = remember(core.lyrics, curve) { chorus(core.lyrics?.timed.orEmpty(), curve?.seconds() ?: IntArray(0)) }
+    val accent = paint.button.copy(alpha = 0.75f)
     val (light, dim) = paint.text to paint.text.copy(alpha = 0.25f)
     val length0 by rememberUpdatedState(length)
     // it is only drawn again when it has moved by a part of a point
@@ -234,6 +240,10 @@ fun mayListen(context: android.content.Context) = context.checkSelfPermission(an
                 val part = drag ?: (played.toFloat() / length).coerceIn(0f, 1f)
                 val h = (4 + 3 * thick.value).dp.toPx(); val y = (size.height - h) / 2; val gap = 1.5.dp.toPx()
                 val ends = listOf(0L) + marks.filter { it in 1 until length } + length
+                // thicker, and what has played covers only its middle
+                if (drag == null) chorus?.takeIf { it.first < length }?.let { (from, to) ->
+                    val tall = h + 5.dp.toPx(); drawRoundRect(accent, Offset(size.width * from / length, (size.height - tall) / 2), Size(max(size.width * (min(to, length) - from) / length, 3.dp.toPx()), tall), CornerRadius(tall / 2))
+                }
                 for (i in 0 until ends.size - 1) {
                     val x0 = size.width * ends[i] / length + if (i > 0) gap else 0f; val x1 = size.width * ends[i + 1] / length - if (i < ends.size - 2) gap else 0f
                     if (x1 <= x0) continue

@@ -236,7 +236,7 @@ class Core(private val context: Context, private val places: Places, private val
         api.signOut(); remote.close(); linked = false; signedIn = false; secrets = secrets.copy(refresh = "")
         val now = secrets
         scope.launch { io { store.keep(now); store.forget() } }
-        albums = null; followed = null; shows = null; episodeAt = null; mate = null; keeping?.cancel(); me = Card(); cards = emptyList(); shelves = Shelves(); lists.clear(); artists.clear(); tops = emptyMap(); saved.clear(); found = Found(); opened = emptyList(); discs.clear(); numbers.clear(); this.now = Now()
+        albums = null; followed = null; shows = null; episodeAt = null; mate = null; keeping?.cancel(); me = Card(); cards = emptyList(); shelves = Shelves(); lists.clear(); artists.clear(); tops = emptyMap(); saved.clear(); found = Found(); finds = Finds(); avoid = "" to emptySet(); line = emptyList(); lineOf = ""; owed = ""; fresh = null; opened = emptyList(); discs.clear(); numbers.clear(); this.now = Now()
         asked.clear(); liked = null; likedAt = 0
         pages.clear(); pages += Page.Home; playerOpen = false
     }
@@ -268,7 +268,7 @@ class Core(private val context: Context, private val places: Places, private val
         Page.Home -> loadShelves()
         Page.Library -> loadCards()
         Page.Profile -> loadTops(0)
-        is Page.ListOf -> { if (":show:" in page.uri) learnKept(page.uri); if (old(page.uri, 60_000) || page.uri == MINE || page.uri !in lists) loadList(page.uri) else { used.remove(page.uri); used.addLast(page.uri) } }
+        is Page.ListOf -> { if (":show:" in page.uri) learnKept(page.uri); if (old(page.uri, 60_000) || page.uri == MINE || page.uri == FINDS || page.uri !in lists) loadList(page.uri) else { used.remove(page.uri); used.addLast(page.uri) } }
         is Page.Artist -> { learnKept(page.uri); if (page.uri !in artists) ask(page.uri) { artists[page.uri] = io { api.artist(page.uri) } } }
         else -> {}
     } }
@@ -370,6 +370,7 @@ class Core(private val context: Context, private val places: Places, private val
     /** The list whose ▶ was pressed before it was there. */
     private var pressed = ""
     private fun loadList(uri: String, then: ((Tracks) -> Unit)? = null) {
+        if (uri == FINDS) { val list = finds.list(); lists[FINDS] = list; then?.invoke(list); return }
         if (uri == MINE) { val list = files.list; lists[MINE] = list; then?.invoke(list); return }
         used.remove(uri); used.addLast(uri)
         while (used.size > 8) lists.remove(used.removeFirst()) // the memory of the phone is not for lists that nobody looks at
@@ -615,8 +616,8 @@ class Core(private val context: Context, private val places: Places, private val
     /** The songs in the row in which they play: the one that plays stands at [place], those around it are known if Spotify's order is. */
     val discs = mutableStateMapOf<Int, Track>()
     var place by mutableIntStateOf(0); private set
-    /** What was started without a list of its own. */
-    private var line = emptyList<Track>()
+    /** What was started without a list of its own, and of which list it is: Spotify forgets that, it gets the songs one by one. */
+    private var line = emptyList<Track>(); private var lineOf = ""
     /** Something was put in the queue here: only Spotify knows when its turn comes. */
     private var queued = false
     private var placing: Job? = null
@@ -764,6 +765,7 @@ class Core(private val context: Context, private val places: Places, private val
         set(now.copy(playing = playing, ms = at, at = clock()))
         if (onDisk) { diskAt = clock(); return if (!playing) sound.pause() else if (sound.loaded) sound.resume() else playFile(now.track!!, now.context, at) }
         if (there != null) return order(overSpotify("PUT", if (playing) "play" else "pause")) { put("play", playing) }
+        if (playing && owed.isNotEmpty() && wholeAgain(owed)) return
         if (!playing) return steer({ pause() }, "PUT", "pause")
         val (track, context) = now.track!! to now.context
         if (away == null && files.has(track)) { row = files.list.tracks; plain = row; return playFile(track, MINE, at) } // the computer has played it and is gone
@@ -773,7 +775,11 @@ class Core(private val context: Context, private val places: Places, private val
             if (withTimeoutOrNull(3000) { sounds.await() } == true) return@ask
             // the Spotify app was closed meanwhile and has forgotten what it played
             Log.i("rustify", "nothing to go on with")
-            start(track, context, if (listUri(context) in lists) row(context, track) else -1) { device -> if (canStart(listUri(context))) api.play(context, track.uri, device) else api.playTracks(listOf(track.uri), device) }
+            start(track, context, if (listUri(context) in lists) row(context, track) else -1) { device ->
+                // of a mix the songs that were sent go again: its context would bring all of it back, or Spotify does not know it
+                val rest = if (isShownOtherwise(lineOf)) line.dropWhile { it.uri != track.uri }.map { it.uri } else emptyList()
+                if (rest.isNotEmpty()) api.playTracks(rest, device) else if (canStart(listUri(context)) && !context.startsWith("rustify:")) api.play(context, track.uri, device) else api.playTracks(listOf(track.uri), device)
+            }
         }
     }
     fun next() { alone(); if (onDisk) return stepFile(1); if (there != null) return stepThere(1); if (stepOwn(1)) return; step(1); steer({ next() }, "POST", "next") }
@@ -801,17 +807,19 @@ class Core(private val context: Context, private val places: Places, private val
         }
         if (!track.playable) return say(tr("Этот трек сейчас недоступен в Spotify", "This track isn't available on Spotify right now"))
         if (track.episode) return playEpisode(track, rows)
+        // only what is new: the songs that the user has are not sent along
+        val rows = if (uri != null && uri == avoid.first && !going) rows.filter { it.uri == track.uri || it.uri !in avoid.second } else rows
         val whole = uri != null && !isShownOtherwise(uri)
         val following = rows.dropWhile { it.uri != track.uri }.filter { it.playable && !it.local }.distinctBy { it.uri }
         val songs = following.map { it.uri }
-        line = if (whole) emptyList() else following; queued = false
+        line = if (whole) emptyList() else following; lineOf = uri.orEmpty(); queued = false
         val order = if (going) Triple(row, plain, later) else if (uri != null && rows.any { it.local && can(it) }) rows.distinctBy { it.uri }.let { Triple(it, it, 0) } else null
         start(track, if (whole) contextOf(uri, me.uri) else uri ?: "", when { !whole -> -1; ":album:" in uri!! -> lists[uri]?.tracks?.indexOfFirst { it.uri == track.uri } ?: -1; else -> row(uri, track) }, { if (order != null) { row = order.first; plain = order.second; later = order.third; if (!going && now.shuffle) mixRow() } }) { device -> if (whole) api.play(contextOf(uri, me.uri), track.uri, device) else api.playTracks(songs, device) }
     }
     /** An episode goes on where it was left. Only Spotify's site can start it at a place. */
     private fun playEpisode(track: Track, rows: List<Track>) {
         val following = rows.dropWhile { it.uri != track.uri }.filter { it.episode && it.playable }.ifEmpty { listOf(track) }
-        line = following; queued = false
+        line = following; lineOf = ""; queued = false
         val from = track.resume
         start(track, track.album.uri, -1, ms = from) { device -> api.playTracks(following.map { it.uri }, device, from) }
     }
@@ -831,6 +839,7 @@ class Core(private val context: Context, private val places: Places, private val
     /** Starts a list: a song by chance with the shuffle, else the first one that is shown. */
     fun playList(uri: String, shuffle: Boolean = now.shuffle) {
         if (shuffle != now.shuffle) shuffle()
+        avoid = "" to emptySet()
         val list = lists[uri]
         if (list == null || list.tracks.isEmpty() || isShownOtherwise(uri) && list.snapshot != day(wall()) && uri.startsWith(MIX)) {
             if (uri.startsWith(MIX)) say(tr("Собираю микс", "Making the mix"))
@@ -845,6 +854,38 @@ class Core(private val context: Context, private val places: Places, private val
         val track = if (shuffle) others.random() else if (uri.startsWith(MIX)) others.first() else rows.first()
         play(track, uri, if (shuffle && isShownOtherwise(uri)) shuffled(rows, track, kotlin.random.Random) else rows)
     }
+    /** Of which list only the songs play that the user does not have yet, and which ones are passed over. */
+    var avoid by mutableStateOf("" to emptySet<String>()); private set
+    /** The list whose whole queue Spotify has still to get, when the music goes on. */
+    private var owed = ""
+    /** Plays of a mix only what is new; once more: all of it again. */
+    fun onlyNew(uri: String) {
+        val list = lists[uri] ?: return
+        if (avoid.first == uri) {
+            avoid = "" to emptySet()
+            if (now.playing) wholeAgain(uri) else owed = uri
+            return
+        }
+        scope.launch {
+            val had = had(list.tracks)
+            val rows = view(list, settings.orders[uri] ?: ownOrder(uri), "", ::playsOf).filter(::can)
+            val new = rows.filter { it.uri !in had }
+            if (new.isEmpty()) return@launch say(tr("Здесь всё уже у тебя", "You have all of these already"))
+            avoid = uri to had; owed = ""
+            play(if (now.shuffle) new.random() else new.first(), uri, rows)
+        }
+    }
+    /** Spotify has the short queue: the whole one goes there, the song stays where it is. */
+    private fun wholeAgain(uri: String): Boolean {
+        val track = now.track ?: return false
+        val all = lists[uri]?.let { view(it, settings.orders[uri] ?: ownOrder(uri), "", ::playsOf) }?.filter(::can).orEmpty()
+        if (lineOf != uri || all.none { it.uri == track.uri }) return false
+        val following = (if (now.shuffle) shuffled(all, track, kotlin.random.Random) else all.dropWhile { it.uri != track.uri }).filter { it.playable && !it.local }.distinctBy { it.uri }
+        line = following; queued = false
+        val at = now.position(clock())
+        start(track, uri, -1, ms = at) { device -> api.playTracks(following.map { it.uri }, device, at) }
+        return true
+    }
     /** Spotify itself chooses the songs of an artist. */
     fun playArtist(uri: String) = ask {
         alone(); offDisk()
@@ -856,7 +897,7 @@ class Core(private val context: Context, private val places: Places, private val
     private var starting: Job? = null
     /** `row` is the number of the song in its list, as the Spotify app counts, or -1. `ms`: it does not begin at its beginning. */
     private fun start(track: Track, context: String, row: Int, order: () -> Unit = {}, ms: Long = 0, run: (String) -> Unit) {
-        offDisk(); starting?.cancel(); waking?.cancel(); wish++; pressed = ""
+        offDisk(); starting?.cancel(); waking?.cancel(); wish++; pressed = ""; owed = ""
         val elsewhere = now.playing; val before = now.track?.uri; other = null
         expected = track.uri; expectedAt = clock(); passed.clear()
         now = now.copy(track = track, playing = true, ms = ms, at = clock(), context = context)
@@ -1277,13 +1318,15 @@ class Core(private val context: Context, private val places: Places, private val
     /** The picture of the song that plays, once somebody has looked for it. */
     var curve by mutableStateOf<Curve?>(null); private set
     var drawing by mutableStateOf(false); private set
+    private var sought = ""
     /** From here, from the file, or from whoever has heard the song on a computer. */
     fun findCurve() {
         val track = now.track ?: return
         lookHeard(); partly = ear?.picture()
-        if (curve != null || drawing) return
+        if (curve != null || drawing && sought == track.uri) return
+        sought = track.uri
         val name = "curves/" + track.uri.replace(Regex("[^A-Za-z0-9]"), "_").takeLast(100); val file = files.of(track)?.file
-        fun found(new: Curve?) { drawing = false; if (new != null && now.track?.uri == track.uri && abs(new.ms - track.ms) < 1500) curve = new }
+        fun found(new: Curve?) { if (sought == track.uri) drawing = false; if (new != null && now.track?.uri == track.uri && abs(new.ms - track.ms) < 1500) curve = new }
         drawing = true
         scope.launch {
             val kept = io { store.read(name, Curve.serializer()) ?: file?.takeIf { track.ms < 20 * 60_000 }?.let { loudness(context, Uri.parse(it)) }?.let { Curve(track.ms, loud = it) }?.also { store.keep(name, Curve.serializer(), it) } }
@@ -1364,7 +1407,8 @@ class Core(private val context: Context, private val places: Places, private val
         val order = sequence()
         if (order.isEmpty() || order.indexOfFirst { it.uri == track.uri } != order.lastIndex) return null
         val artist = track.artists.firstOrNull()?.uri?.takeIf { it.startsWith("spotify:artist:") && it !in settings.blocked } ?: return null
-        return MIX + artist.substringAfterLast(':')
+        // after only the new songs of a mix that very mix would bring the old ones
+        return (MIX + artist.substringAfterLast(':')).takeIf { it != avoid.first }
     }
     /** Waits for the end of the song; the mix is made a little before. */
     private fun watchEnd() {
@@ -1391,6 +1435,34 @@ class Core(private val context: Context, private val places: Places, private val
         // a mix that is still being made must not take the music back: after a pause, or when something else was started
         loadList(mix) { if (mine == wish && mixWanted == mix && away == null && it.tracks.isNotEmpty()) playList(mix) }
     }
+
+    // --- the finds
+
+    var finds by mutableStateOf(store.read("finds", Finds.serializer()) ?: Finds()); private set
+    private fun keep(new: Finds) {
+        if (new == finds) return
+        finds = new
+        if (FINDS in lists) lists[FINDS] = new.list()
+        scope.launch(book) { store.keep("finds", Finds.serializer(), new) }
+    }
+    fun unfind(uri: String) = keep(finds.without(uri))
+    /** These of the songs that the user has already: liked or in an own playlist, this version or another. */
+    private suspend fun had(tracks: List<Track>): Set<String> {
+        // what Spotify has said of single songs and of all the liked ones
+        val open = lists[LIKED]; val all = this.liked.orEmpty(); val said = tracks.filter { saved[it.uri] == true || it.uri in all }.map { it.uri }
+        val own = owned(tracks).keys
+        val liked = io { val songs = Own((open ?: store.read(store.named("lists", LIKED), Tracks.serializer()))?.tracks.orEmpty().asSequence()); tracks.filter { songs.has(it) != null }.map { it.uri } }
+        return own + liked + said
+    }
+    fun siftFinds() { if (finds.tracks.isNotEmpty()) scope.launch { val had = had(finds.tracks); keep(finds.sifted(had)) } }
+    /** The song of a mix that is being listened to: a find, if it turns out to please. */
+    private var fresh: Track? = null
+    private fun addFind(track: Track) { scope.launch {
+        if (had(listOf(track)).isNotEmpty()) return@launch
+        // the liked songs that are kept on the phone may be old ones, or none at all
+        if (saved[track.uri] == null) try { saved[track.uri] = io { api.isSaved(track.uri) } } catch (_: ApiError) {}
+        if (saved[track.uri] != true) keep(finds.with(track, day(wall())))
+    } }
 
     // --- what was listened to on this phone
 
@@ -1421,10 +1493,13 @@ class Core(private val context: Context, private val places: Places, private val
             return
         }
         spell = if (here && track != null && track.name.isNotEmpty()) Spell(track, at, clock()) else null
+        val was = fresh
+        fresh = if (spell != null && lineOf != FINDS && isShownOtherwise(lineOf)) line.find { it.uri == track?.uri } else null
         val entry = going?.entry(wall())
         if (going == null) return
         scope.launch(book) { runCatching { heardNow.delete(); if (entry != null) heardLines.appendText(entry.line()) } }
         if (entry != null) { if (entry.counts) plays = plays + (entry.track.uri to (plays[entry.track.uri] ?: 0) + 1); if (counted != null) sumUp(countedSpan) }
+        if (entry != null && was?.uri == entry.track.uri && likedIt(entry.track.ms, entry.ms, playsOf(entry.track.uri))) addFind(was)
     }
     fun sumUp(span: Int) {
         countedSpan = span
@@ -1491,7 +1566,7 @@ class Core(private val context: Context, private val places: Places, private val
             is Step.Go -> { mateAsked = asked; playPause(); if (expected == null) seek(did.ms) }
             is Step.To -> seek(did.ms)
             is Step.Start -> if (track != null) {
-                mateAsked = asked; line = listOf(track); queued = false
+                mateAsked = asked; line = listOf(track); lineOf = ""; queued = false
                 start(track, "", -1, ms = did.ms) { device -> api.playTracks(listOf(track.uri), device, did.ms) }
             }
             else -> {}

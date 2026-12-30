@@ -1,5 +1,6 @@
 package rustify.phone
 
+import kotlin.math.abs
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -15,6 +16,9 @@ class DiscsTest {
         of(55, 0xce866e, 0x1e1e1e).let { (r, g, b) -> assertTrue("$r $g $b", r >= 170 && r - b < 50 && g > b) } // pale skin in the dark
         of(12, 0xebe6e1, 0x1a1416).let { c -> assertTrue("$c", c.take(3).all { it in 78..110 } && c[3] < 166) } // black with white letters: a haze
         of(60, 0x0c285a, 0x0a0a0a).let { c -> assertTrue("$c", c[2] >= 180 && c[3] > 242) } // dark, but clearly blue
+        // an almost black cover whose shadows lean to yellow
+        val dark = lightOf(IntArray(100 * 100) { if (it % 2 == 0) 0x070705 else 0x030302 })!!
+        assertTrue(dark.toList().toString(), abs(dark[0] - dark[1]) * 255 < 8 && abs(dark[1] - dark[2]) * 255 < 8 && dark[3] < 0.7f)
         assertNull(lightOf(IntArray(0)))
     }
 
