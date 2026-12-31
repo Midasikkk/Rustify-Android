@@ -17,8 +17,8 @@ android {
         applicationId = "rustify.phone"
         minSdk = 26
         targetSdk = 36
-        versionCode = 30
-        versionName = "0.1.9"
+        versionCode = 31
+        versionName = "0.2.0"
         // Spotify's sign-in library asks for these, although the browser is used here
         manifestPlaceholders += mapOf("redirectSchemeName" to "rustify", "redirectHostName" to "login")
     }
