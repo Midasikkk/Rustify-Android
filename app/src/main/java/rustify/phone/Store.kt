@@ -18,6 +18,7 @@ import javax.crypto.spec.GCMParameterSpec
 data class Settings(val client: String = "", val english: Boolean? = null, val theme: String = "night", val friends: Boolean = false, val shown: Boolean = true, val ring: Boolean? = null, val around: Around = Around.Glow, val themes: List<Theme> = emptyList(), val orders: Map<String, Order> = emptyMap(), val start: String = "home", /** artists that are never played */ val blocked: List<String> = emptyList(),
     /** Which [WebApi.GRANT] the last sign-in was. */
     val grant: Int = 0,
+    val snow: Boolean = false,
     /** What stands under the lines of the lyrics. */
     val meaning: Boolean = false, val reading: Boolean = false,
     /** A mix goes on when a list is over. */

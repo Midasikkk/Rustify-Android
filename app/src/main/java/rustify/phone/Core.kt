@@ -164,6 +164,7 @@ class Core(private val context: Context, private val places: Places, private val
 
     /** A theme that is being made: it is seen at once everywhere. */
     var trying by mutableStateOf<Theme?>(null)
+    fun snow(on: Boolean) { change(settings.copy(snow = on)) }
     val themes get() = settings.themes + THEMES
     val theme get() = trying ?: themes.find { it.key == settings.theme } ?: THEMES[0]
     fun theme(key: String) = change(settings.copy(theme = key))

@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
 @Composable private fun MainActivity.Whole(core: Core, power: PowerManager) {
     CompositionLocalProvider(LocalPaint provides paintOf(core.theme)) {
         Box(Modifier.fillMaxSize()) {
-            SkyView(remember { power.isPowerSaveMode }, core.theme.stars, skyHidden)
+            SkyView(remember { power.isPowerSaveMode }, core.theme.stars, skyHidden, core.settings.snow)
             AnimatedContent(core.signedIn, transitionSpec = { fadeIn(tween(500)) togetherWith fadeOut(tween(300)) }, label = "") { inside -> if (inside) Inside(core) else Welcome(core) }
             SheetOf(core)
             Note(core)

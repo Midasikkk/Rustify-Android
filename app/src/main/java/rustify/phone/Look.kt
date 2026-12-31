@@ -147,16 +147,16 @@ private fun stamp(icon: ImageVector, side: Int) = stamps.getOrPut(icon to side) 
 }
 
 /** The starry sky behind everything. */
-@Composable fun SkyView(still: Boolean, starry: Boolean, hidden: Boolean) {
+@Composable fun SkyView(still: Boolean, starry: Boolean, hidden: Boolean, snow: Boolean) {
     val paint = paint
     val time = remember { mutableLongStateOf(wall()) }
-    LaunchedEffect(still, starry, hidden) { var last = 0L; while (!still && starry && !hidden) withFrameNanos { if (it - last > 15_000_000) { last = it; time.longValue = wall() } } }
+    LaunchedEffect(still, starry, hidden, snow) { var last = 0L; while (!still && (starry || snow) && !hidden) withFrameNanos { if (it - last > 15_000_000) { last = it; time.longValue = wall() } } }
     class Star(val x: Float, val y: Float, val size: Float, val light: Float, val group: Int)
     // a layer of its own: what moves in the sky does not make the page be drawn again
-    Spacer(Modifier.fillMaxSize().shown { !hidden }.graphicsLayer().drawBehind { drawRect(Brush.verticalGradient(listOf(paint.top, paint.bottom))) }.then(if (!starry) Modifier else Modifier.drawWithCache {
+    Spacer(Modifier.fillMaxSize().shown { !hidden }.graphicsLayer().drawBehind { drawRect(Brush.verticalGradient(listOf(paint.top, paint.bottom))) }.then(if (!starry && !snow) Modifier else Modifier.drawWithCache {
         val dp = density
         val (w, h) = size.width / dp to size.height / dp
-        val stars = List((w * h / 4000).toInt()) { i -> val r = { j: Int -> chance(9, i.toLong(), j.toLong()).toFloat() }; Star(r(0) * size.width, r(1) * size.height, if (r(2) < 0.5f) 0.6f * dp else dp, 0.5f + r(3) / 2, if (r(4) < 0.2f) (r(5) * 4).toInt() else -1) }
+        val stars = List(if (starry) (w * h / 4000).toInt() else 0) { i -> val r = { j: Int -> chance(9, i.toLong(), j.toLong()).toFloat() }; Star(r(0) * size.width, r(1) * size.height, if (r(2) < 0.5f) 0.6f * dp else dp, 0.5f + r(3) / 2, if (r(4) < 0.2f) (r(5) * 4).toInt() else -1) }
         val glow = Brush.radialGradient(0f to Color.White.copy(alpha = 0.55f), 0.35f to Color.White.copy(alpha = 0.22f), 1f to Color.Transparent, center = Offset.Zero, radius = 13 * dp)
         val head = Brush.radialGradient(0f to Color.White.copy(alpha = 0.5f), 0.4f to Color.White.copy(alpha = 0.16f), 1f to Color.Transparent, center = Offset.Zero, radius = 14 * dp)
         val long = 150 * dp
@@ -164,12 +164,18 @@ private fun stamp(icon: ImageVector, side: Int) = stamps.getOrPut(icon to side) 
         val at = FloatArray(3)
         // the stars that stand still go to the graphics card in a few handfuls, not one by one
         val still0 = stars.groupBy { it.size to (it.light * 8).toInt() }.map { (kind, all) -> Triple(all.map { Offset(it.x, it.y) }, kind.first * 2, (kind.second + 0.5f) / 8) }
+        val flakes = if (snow && !still) List((w * h / 10000).toInt().coerceAtMost(400)) { Flake(it.toLong()) } else emptyList()
         val shining = stars.filter { it.group >= 0 }
         onDrawBehind {
             val now = time.longValue
             for (s in shining) { val light = twinkle(s.group, now) * s.light; if (light > 0.02f) translate(s.x, s.y) { drawCircle(glow, 13 * dp, Offset.Zero, alpha = light) } }
             for ((where, wide, light) in still0) drawPoints(where, PointMode.Points, Color.White, wide, StrokeCap.Round, alpha = light)
-            if (!still) for (i in 0 until SHOOTING) {
+            if (snow) for (flake in flakes) {
+                val seconds = now / 1000.0
+                val x = flake.x * size.width + flake.far * dp * kotlin.math.sin(2 * Math.PI * (seconds / flake.sway + flake.phase))
+                val y = (seconds / flake.period + flake.phase) % 1 * (size.height + 24 * dp) - 12 * dp
+                drawCircle(Color.White, flake.radius * dp, Offset(x.toFloat(), y.toFloat()), alpha = flake.light)
+            } else if (!still) for (i in 0 until SHOOTING) {
                 shooting(i, now, size.width, size.height, at)
                 if (at[0] < -long || at[0] > size.width) continue
                 translate(at[0], at[1]) { drawLine(tail, Offset.Zero, Offset(long, -long), 1.2f * dp, alpha = at[2]); drawCircle(head, 14 * dp, Offset.Zero, alpha = at[2]); drawCircle(Color.White, 1.8f * dp, Offset.Zero, alpha = at[2]) }

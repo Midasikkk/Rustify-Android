@@ -452,6 +452,7 @@ private fun Modifier.drawBehindTop(color: Color, light: State<Float>) = drawBehi
         }
     } }; Row(Modifier.padding(16.dp, 14.dp, 16.dp, 0.dp), Arrangement.spacedBy(8.dp)) { Pill(tr("Своя тема", "Your own theme"), icon = Icons.pencil) { core.newTheme() }; Pill(tr("Из файла", "From a file"), icon = Icons.link) { runCatching { file.launch(arrayOf("*/*")) }.onFailure { core.say(tr("На телефоне нечем выбрать файл", "The phone has no way to choose a file")) } } }
         Row(Modifier.padding(16.dp, 8.dp, 16.dp, 0.dp), Arrangement.spacedBy(8.dp)) { Pill(tr("Скопировать код", "Copy the code")) { core.copyTheme() }; Pill(tr("Вставить код", "Paste a code")) { core.pasteTheme() } } } }
+    item("snow") { Toggle(core.settings.snow, tr("Снегопад вместо звездопада", "Snow instead of shooting stars")) { core.snow(it) } }
     item("sound") { val context = androidx.compose.ui.platform.LocalContext.current; Column { Head(tr("Звук", "Sound"))
         Words(tr("Переход между треками, паузы, выравнивание громкости и эквалайзер настраиваются в самом приложении Spotify: музыку играет оно, и Rustify изменить это не может", "Crossfade, gaps, volume levelling and the equaliser are set in the Spotify app itself: it plays the music, and Rustify can't change them"), 14, Modifier.padding(horizontal = 16.dp), paint.sub, lines = 6)
         Toggle(core.settings.autoplay, tr("Автовоспроизведение", "Autoplay"), tr("Когда плейлист или альбом закончился, играет микс из похожей музыки", "When a playlist or an album is over, a mix of similar music plays")) { core.autoplay(it) }

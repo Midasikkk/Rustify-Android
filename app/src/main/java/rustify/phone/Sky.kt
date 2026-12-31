@@ -13,6 +13,18 @@ fun chance(a: Long, b: Long, c: Long): Double {
     return (h.toLong() and 0xffffffffL) / 4294967296.0
 }
 
+/** Same three depths and clock as the desktop snowfall. */
+class Flake(i: Long) {
+    private val depth = chance(11, i, 0)
+    val radius = if (depth < 0.5) 2f else if (depth < 0.85) 3f else 5f
+    val light = if (depth < 0.5) 0.55f else if (depth < 0.85) 0.75f else 0.9f
+    val x = chance(11, i, 1)
+    val phase = chance(11, i, 2)
+    val period = (if (depth < 0.5) 24 else if (depth < 0.85) 17 else 12) * (0.85 + 0.3 * chance(11, i, 3))
+    val sway = 4 + 5 * chance(11, i, 4)
+    val far = 8 + 20 * chance(11, i, 5)
+}
+
 /** How bright the glows of a group are. */
 fun twinkle(group: Int, time: Long): Float {
     val phase = time % 5000 / 1000f
